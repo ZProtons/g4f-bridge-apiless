@@ -55,14 +55,19 @@ class DiscoveryNormalizationTests(unittest.TestCase):
             best_provider=SimpleNamespace(providers=["Fallback"]),
             long_name=None,
         )
+        class IterListProvider:
+            providers = ["Preferred", "Fallback"]
+
         registry = SimpleNamespace(all_models=lambda: {"sample-model": model})
-        generated = {"sample-model": (model, ["Preferred", "Fallback"])}
+        generated = {"sample-model": (model, IterListProvider())}
         fake_module = SimpleNamespace(ModelRegistry=registry, __models__=generated)
         report = DiscoveryReport()
         with patch("src.bridge.discovery.registry.importlib.import_module", return_value=fake_module):
             _inspect_runtime_models(report)
         self.assertEqual(report.models[0]["providers"], ["Preferred", "Fallback"])
         self.assertEqual(report.models[0]["metadata"]["provider_mapping_source"], "g4f.models.__models__")
+        self.assertEqual(report.models[0]["metadata"]["provider_declaration_type"], "IterListProvider")
+        self.assertNotIn("provider_declaration", report.models[0]["metadata"])
         self.assertEqual(report.models[0]["provider_mapping_status"], "declared")
 
     def test_runtime_marks_missing_provider_mapping(self):
