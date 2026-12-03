@@ -230,12 +230,19 @@ def _inspect_runtime_models(report: DiscoveryReport) -> int:
         provider_spec = getattr(model, "best_provider", None)
         generated_entry = generated_models.get(model_id)
         if isinstance(generated_entry, (tuple, list)) and len(generated_entry) >= 2:
-            providers = _provider_names(generated_entry[1])
+            provider_declaration = generated_entry[1]
+            providers = _provider_names(provider_declaration)
             mapping_source = "g4f.models.__models__"
         else:
-            providers = _provider_names(provider_spec)
-            mapping_source = "Model.best_provider" if provider_spec is not None else None
+            provider_declaration = provider_spec
+            providers = _provider_names(provider_declaration)
+            mapping_source = "Model.best_provider" if provider_declaration is not None else None
         providers = _ordered_unique(providers)
+        declaration_type = (
+            type(provider_declaration).__name__
+            if provider_declaration is not None
+            else None
+        )
         model_name = str(getattr(model, "name", None) or model_id)
         report.models.append({
             "id": str(model_id),
@@ -248,7 +255,7 @@ def _inspect_runtime_models(report: DiscoveryReport) -> int:
                 "model_type": type(model).__name__,
                 "long_name": getattr(model, "long_name", None),
                 "provider_mapping_source": mapping_source,
-                "provider_declaration": repr(provider_spec)[:500] if provider_spec is not None else None,
+                "provider_declaration_type": declaration_type,
             },
         })
     discovered_count = len(report.models) - start_count
