@@ -154,4 +154,35 @@ g4f-bridge/
 
 ---
 
+## API-less G4F discovery (work in progress)
+
+The fork adds source-driven provider discovery. It reads the same registries used by
+the G4F provider documentation and inspects the installed G4F Python runtime. It
+does not maintain a second hardcoded provider catalogue.
+
+Run discovery independently of the bridge's existing API-key setup:
+
+```bash
+python -m pip install -e .
+python -m src.bridge.discovery --pretty
+```
+
+Useful modes:
+
+```bash
+python -m src.bridge.discovery --no-remote --pretty  # installed G4F runtime only
+python -m src.bridge.discovery --no-runtime --pretty # remote registries only
+```
+
+The JSON report records provider/model metadata, discovery provenance, source
+errors, and optional authentication hints. Discovery is not a health check: an
+advertised provider is not assumed to be working. Provider/model probing and
+native request routing are subsequent milestones.
+
+**API-key boundary:** this project aims to remove dependence on a G4F-hosted
+gateway key. Individual upstream providers may still require their own API keys,
+cookies, browser sessions, or other credentials. Hosted fallback URLs must not
+silently be treated as native/API-less providers.
+
+
 <div align="center">GPL-3.0</div>
