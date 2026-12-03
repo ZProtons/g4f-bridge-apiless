@@ -1,6 +1,10 @@
 import unittest
+from types import SimpleNamespace
+from unittest.mock import patch
 
 from src.bridge.discovery.registry import (
+    _inspect_runtime_models,
+    _ordered_unique,
     _deduplicate,
     _model_records,
     _provider_names,
@@ -40,6 +44,41 @@ class DiscoveryNormalizationTests(unittest.TestCase):
 
         self.assertEqual(_provider_names("Alpha"), ["Alpha"])
         self.assertEqual(_provider_names(ProviderGroup()), ["Alpha", "Beta"])
+
+    def test_provider_order_is_preserved(self):
+        self.assertEqual(_ordered_unique(["Second", "First", "Second"]), ["Second", "First"])
+
+    def test_runtime_uses_g4f_generated_provider_mapping(self):
+        model = SimpleNamespace(
+            name="sample-model",
+            base_provider="Example",
+            best_provider=SimpleNamespace(providers=["Fallback"]),
+            long_name=None,
+        )
+        registry = SimpleNamespace(all_models=lambda: {"sample-model": model})
+        generated = {"sample-model": (model, ["Preferred", "Fallback"])}
+        fake_module = SimpleNamespace(ModelRegistry=registry, __models__=generated)
+        report = DiscoveryReport()
+        with patch("src.bridge.discovery.registry.importlib.import_module", return_value=fake_module):
+            _inspect_runtime_models(report)
+        self.assertEqual(report.models[0]["providers"], ["Preferred", "Fallback"])
+        self.assertEqual(report.models[0]["provider_mapping_source"], "g4f.models.__models__")
+        self.assertEqual(report.models[0]["provider_mapping_status"], "declared")
+
+    def test_runtime_marks_missing_provider_mapping(self):
+        model = SimpleNamespace(
+            name="unrouted-model",
+            base_provider="Example",
+            best_provider=None,
+            long_name=None,
+        )
+        registry = SimpleNamespace(all_models=lambda: {"unrouted-model": model})
+        fake_module = SimpleNamespace(ModelRegistry=registry, __models__={})
+        report = DiscoveryReport()
+        with patch("src.bridge.discovery.registry.importlib.import_module", return_value=fake_module):
+            _inspect_runtime_models(report)
+        self.assertEqual(report.models[0]["providers"], [])
+        self.assertEqual(report.models[0]["provider_mapping_status"], "none_declared")
 
     def test_provider_names_accept_classes(self):
         class Alpha:
