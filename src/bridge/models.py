@@ -281,7 +281,7 @@ def test_model_live(model_obj):
                     if delta.get("tool_calls"):
                         saw_tool_call = True
                         return True
-            return saw_tool_call or saw_content
+            return saw_tool_call
 
         try:
             passed = asyncio.run(_probe_native())
