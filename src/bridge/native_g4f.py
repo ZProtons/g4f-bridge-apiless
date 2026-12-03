@@ -19,10 +19,21 @@ BLOCKED_RELAY_PROVIDERS = frozenset({"groq"})
 G4F_RELAY_HOSTS = frozenset({"g4f.dev", "g4f.space", "g4f-api.com"})
 
 
-def _relay_reason(name: str, provider_class: type) -> str | None:
-    """Return why a provider is rejected by the strict no-G4F-relay policy."""
+def _provider_rejection_reason(name: str, provider_class: type) -> str | None:
+    """Reject known relays and providers that declare mandatory upstream auth."""
     if name.casefold() in BLOCKED_RELAY_PROVIDERS:
         return "known G4F-relayed provider (Groq cake-credit response)"
+
+    # G4F's needs_auth provider package and needs_auth=True metadata are
+    # explicit declarations that the provider cannot run with api_key=None.
+    module_name = str(getattr(provider_class, "__module__", "")).casefold()
+    if ".needs_auth." in module_name:
+        return f"provider is defined in G4F's authentication-required package ({module_name})"
+    try:
+        if getattr(provider_class, "needs_auth", False) is True:
+            return "provider declares needs_auth=True"
+    except Exception:
+        pass
 
     for attribute in ("url", "api_base", "api_endpoint", "base_url"):
         try:
@@ -54,9 +65,9 @@ def build_provider(provider_names: list[str]) -> Any:
             provider_class = loader.from_name(name)
             if not isinstance(provider_class, type):
                 raise TypeError(f"ProviderLoader returned {type(provider_class).__name__}, not a class")
-            relay_reason = _relay_reason(name, provider_class)
+            relay_reason = _provider_rejection_reason(name, provider_class)
             if relay_reason:
-                failures.append(f"{name}: blocked by no-relay policy: {relay_reason}")
+                failures.append(f"{name}: rejected by API-less provider policy: {relay_reason}")
                 continue
             resolved.append(provider_class)
         except Exception as exc:
@@ -157,4 +168,12 @@ async def create_chat_completion(payload: dict[str, Any], model: dict[str, Any])
 
     if payload.get("stream", False):
         return client.chat.completions.stream(**arguments)
-    return await client.chat.completions.create(**arguments)
+    try:
+        return await client.chat.completions.create(**arguments)
+    except Exception as exc:
+        if type(exc).__name__ == "MissingAuthError":
+            raise NativeProviderError(
+                "The selected G4F provider requires an upstream API key; "
+                "it is not usable in API-less mode. Choose a provider that does not require credentials."
+            ) from exc
+        raise

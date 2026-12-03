@@ -34,6 +34,24 @@ class NativeG4FTests(unittest.TestCase):
             with self.assertRaisesRegex(NativeProviderError, "Groq.*blocked by no-relay policy"):
                 build_provider(["Groq"])
 
+    def test_provider_declaring_needs_auth_is_rejected(self):
+        class AuthProvider:
+            needs_auth = True
+
+        loader = SimpleNamespace(from_name=lambda name: AuthProvider)
+        module = SimpleNamespace(ProviderLoader=loader)
+        with patch("src.bridge.native_g4f.importlib.import_module", return_value=module):
+            with self.assertRaisesRegex(NativeProviderError, "needs_auth=True"):
+                build_provider(["AuthProvider"])
+
+    def test_provider_in_needs_auth_package_is_rejected(self):
+        AuthProvider = type("AuthProvider", (), {"__module__": "g4f.Provider.needs_auth.Example"})
+        loader = SimpleNamespace(from_name=lambda name: AuthProvider)
+        module = SimpleNamespace(ProviderLoader=loader)
+        with patch("src.bridge.native_g4f.importlib.import_module", return_value=module):
+            with self.assertRaisesRegex(NativeProviderError, "authentication-required package"):
+                build_provider(["AuthProvider"])
+
     def test_provider_with_g4f_hosted_endpoint_is_blocked(self):
         class HostedProvider:
             url = "https://api.g4f.dev/v1"
