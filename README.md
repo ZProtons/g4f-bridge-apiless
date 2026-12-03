@@ -2,7 +2,7 @@
 
 # ⚡ g4f-bridge
 
-**G4F + EAON → OpenCode · Claude Code · Codex CLI · Cursor · Antigravity**
+**Native G4F providers → OpenAI / Anthropic / Gemini-compatible local bridge**
 
 [![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB?style=flat&logo=python&logoColor=white)](https://python.org)
 [![Node](https://img.shields.io/badge/Node-22%2B-339933?style=flat&logo=nodedotjs&logoColor=white)](https://nodejs.org)
@@ -28,15 +28,13 @@
 ## Quick Start
 
 ```bash
-git clone https://github.com/Yatin-Code/g4f-bridge.git
-cd g4f-bridge
-pip install -r requirements.txt
-npm install && npm run build
-pip install -e .
+git clone -b discovery/api-less https://github.com/ZProtons/g4f-bridge-apiless.git
+cd g4f-bridge-apiless
+python -m pip install -e .
 g4f-bridge
 ```
 
-First run opens the setup wizard. After that, the dashboard starts.
+The bridge discovers models from the installed G4F runtime and invokes their declared provider classes directly. No g4f.space gateway key or hosted G4F API endpoint is configured.
 
 ---
 
@@ -53,14 +51,14 @@ g4f-bridge dashboard      Live logs
 
 **CLI**
 ```
-g4f-bridge -l                 List all models from all proxies
+g4f-bridge -l                 List models from the installed G4F runtime
 g4f-bridge -l 10              List top 10 models
 g4f-bridge -b                 Auto-select top 15 models
 g4f-bridge -b 5               Top 5 models
 g4f-bridge -m gpt             Search by name
 g4f-bridge -b -t              Auto-select + test before saving
 g4f-bridge -b --target all    Generate for all tools
-g4f-bridge -s                 Update API keys
+
 ```
 
 ---
@@ -68,11 +66,11 @@ g4f-bridge -s                 Update API keys
 ## How It Works
 
 ```
-Your Tool ──► g4f-bridge:1337 ──► G4F / EAON
+Your Tool ──► g4f-bridge:1337 ──► G4F native provider classes
                │
-               ├── Translates Anthropic ⇄ OpenAI
-               ├── Sanitizes SSE streams
-               └── Returns clean response
+               ├── Resolves model → ordered G4F providers
+               ├── Translates OpenAI ⇄ Anthropic / Gemini
+               └── Streams native provider output
 ```
 
 | Endpoint | Format | Tools |
@@ -99,7 +97,6 @@ Your Tool ──► g4f-bridge:1337 ──► G4F / EAON
 
 ```
 ~/.g4f-bridge/
-├── keys.json         API keys (G4F, EAON, custom)
 └── settings.json     IDEs, models, preferences
 ```
 
@@ -109,21 +106,14 @@ export G4F_BRIDGE_CONFIG_DIR=/path/to/custom/dir
 g4f-bridge
 ```
 
-**Custom providers** — add via TUI settings or `keys.json`:
-```json
-{
-  "G4F": "your-key",
-  "EAON": "your-key",
-  "MY_PROVIDER": "your-key"
-}
-```
+**Provider credentials:** The bridge does not require a G4F gateway API key. Individual upstream providers may still require their own credentials, cookies, or browser sessions.
 
 ---
 
 ## Features
 
-- One command for everything — dynamic API providers
-- 5 AI tools, 1 bridge — Anthropic ⇄ OpenAI translation
+- Native G4F provider execution — no G4F-hosted API/proxy fallback
+- OpenAI-compatible completions plus Anthropic and Gemini request translation
 - Live model stress testing — SSE stream sanitization
 - Model discovery endpoint — real-time TUI dashboard
 - Cross-platform (Linux/macOS/Windows)
