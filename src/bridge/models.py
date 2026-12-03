@@ -286,9 +286,9 @@ def test_model_live(model_obj):
         try:
             passed = asyncio.run(_probe_native())
             if passed:
-                logger.info("    Native provider returned a streamed response")
+                logger.info("    Native provider passed the tool-call probe")
             else:
-                logger.warning("    Native provider returned an empty stream")
+                logger.warning("    Native provider did not complete the tool-call probe")
             return passed
         except Exception as exc:
             logger.warning("    Native provider test failed: %s", exc)
