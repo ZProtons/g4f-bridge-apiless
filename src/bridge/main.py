@@ -16,6 +16,8 @@ from .utils import (
     _detect_installed_targets,
     increment_requests, decrement_requests, log_request_status,
 )
+from .native_g4f import NativeProviderError, create_chat_completion, normalize_chunk, normalize_completion
+
 from .models import (
     MODEL_MAP, CLAUDE_MODEL_MAP, ACTIVE_MODELS,
     get_all_models, interactive_model_selection, test_model_live,
@@ -212,6 +214,40 @@ async def anthropic_messages(request: Request):
         })
     backend = model_obj["backend"]
     actual_model_id = model_obj["id"]
+
+    # Native G4F models are executed through explicitly mapped provider classes.
+    # This branch must run before looking up BACKENDS: native mode has no gateway URL/key.
+    if model_obj.get("native"):
+        payload["model"] = actual_model_id
+        payload = _normalize_openai_messages(payload)
+        try:
+            result = await create_chat_completion(payload, model_obj)
+            if payload.get("stream", False):
+                completion_id = f"chatcmpl-{uuid.uuid4().hex}"
+                created = int(time.time())
+
+                async def native_stream_generator():
+                    try:
+                        async for item in result:
+                            chunk = normalize_chunk(item, requested_label, completion_id, created)
+                            yield f"data: {json.dumps(chunk)}\\n\\n".encode("utf-8")
+                        yield b"data: [DONE]\\n\\n"
+                    except Exception as exc:
+                        logger.exception("Native G4F stream failed")
+                        error = {"error": {"message": str(exc), "type": "server_error"}}
+                        yield f"data: {json.dumps(error)}\\n\\n".encode("utf-8")
+
+                return StreamingResponse(native_stream_generator(), media_type="text/event-stream")
+
+            response = normalize_completion(result, requested_label)
+            return JSONResponse(content=response)
+        except NativeProviderError as exc:
+            logger.warning("Native G4F provider resolution failed: %s", exc)
+            return JSONResponse(status_code=503, content={"error": str(exc)})
+        except Exception as exc:
+            logger.exception("Native G4F completion failed")
+            return JSONResponse(status_code=502, content={"error": str(exc)})
+
     backend_url = BACKENDS[backend]["url"]
     backend_key = BACKENDS[backend]["key"]
 
