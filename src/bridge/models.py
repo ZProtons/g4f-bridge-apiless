@@ -1,6 +1,6 @@
 import asyncio, json, sys, logging, requests
 from .utils import BACKENDS
-from .native_g4f import create_chat_completion, normalize_chunk
+from .native_g4f import NativeProviderError, build_provider, create_chat_completion, normalize_chunk
 
 logger = logging.getLogger("g4f-bridge.models")
 
@@ -22,13 +22,26 @@ def get_all_models():
 
     report = discover(remote=False, runtime=True)
     all_models = []
+    omitted_no_mapping = 0
+    omitted_unresolvable = 0
     for entry in report.models:
         model_id = str(entry.get("id") or "").strip()
         providers = entry.get("providers") or []
-        # A model without a declared provider cannot be invoked natively. Keep
-        # it in discovery output, but do not advertise it as a usable bridge model.
-        if not model_id or not providers:
+        if not model_id:
             continue
+        if not providers:
+            omitted_no_mapping += 1
+            continue
+
+        # A declared mapping is not enough: verify that at least one provider
+        # class can actually be loaded by this installed G4F runtime.
+        try:
+            build_provider(list(providers))
+        except NativeProviderError as exc:
+            omitted_unresolvable += 1
+            logger.debug("Omitting native model %s; no loadable provider: %s", model_id, exc)
+            continue
+
         all_models.append({
             "id": model_id,
             "label": model_id,
@@ -41,9 +54,10 @@ def get_all_models():
 
     all_models.sort(key=lambda item: item["label"].casefold())
     logger.info(
-        "Loaded %d native G4F models from the installed runtime (%d models omitted: no provider mapping)",
+        "Loaded %d executable native G4F models (%d omitted: no provider mapping, %d omitted: no loadable provider)",
         len(all_models),
-        len(report.models) - len(all_models),
+        omitted_no_mapping,
+        omitted_unresolvable,
     )
     for source_error in report.errors:
         logger.debug("G4F discovery issue at %s: %s", source_error.get("source"), source_error.get("error"))
