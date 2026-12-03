@@ -1,8 +1,8 @@
-"""Discover G4F providers and models from live registries and the installed runtime.
+"""Discover G4F providers and models from registries and the installed runtime.
 
-The registry is intentionally source-driven: provider names are not maintained in
-this project. Remote registries are treated as untrusted, optional inputs; failures
-are recorded and never prevent local runtime inspection.
+Discovery is separate from availability probing. Metadata such as working and
+needs_auth is reported as a provider declaration, never as proof that a live
+request will succeed.
 """
 from __future__ import annotations
 
@@ -42,7 +42,7 @@ class DiscoveryReport:
 def _get_json(url: str, timeout: float) -> Any:
     request = urllib.request.Request(
         url,
-        headers={"User-Agent": "g4f-bridge-apiless/0.1 (provider discovery)"},
+        headers={"User-Agent": "g4f-bridge-apiless/0.2 (provider discovery)"},
     )
     with urllib.request.urlopen(request, timeout=timeout) as response:
         if response.status < 200 or response.status >= 300:
@@ -51,7 +51,7 @@ def _get_json(url: str, timeout: float) -> Any:
 
 
 def _records(payload: Any) -> list[dict[str, Any]]:
-    """Extract object records from common API envelope shapes without assuming one schema."""
+    """Extract object records from common API envelope shapes."""
     if isinstance(payload, list):
         return [item for item in payload if isinstance(item, dict)]
     if not isinstance(payload, dict):
@@ -64,10 +64,13 @@ def _records(payload: Any) -> list[dict[str, Any]]:
             nested = _records(value)
             if nested:
                 return nested
-    # Some registries use a name -> metadata mapping.
-    if payload and all(isinstance(v, dict) for v in payload.values()):
-        return [dict(v, **({"name": k} if not any(n in v for n in ("name", "id", "key", "provider")) else {}))
-                for k, v in payload.items()]
+    if payload and all(isinstance(value, dict) for value in payload.values()):
+        return [
+            dict(value, **({"name": key} if not any(
+                field_name in value for field_name in ("name", "id", "key", "provider")
+            ) else {}))
+            for key, value in payload.items()
+        ]
     return []
 
 
@@ -94,11 +97,15 @@ def _provider_record(record: dict[str, Any], source: str) -> dict[str, Any] | No
         "id": name.strip(),
         "name": str(_first(record, "label", "title", "displayName", "display_name") or name).strip(),
         "source": source,
+        "sources": [source],
         "base_url": _first(record, "baseUrl", "base_url", "url", "endpoint"),
         "backup_url": _first(record, "backupUrl", "backup_url"),
-        "models": [str(m.get("id") or m.get("name") or m) if isinstance(m, dict) else str(m)
-                   for m in models if m not in (None, "")],
+        "models": [
+            str(model.get("id") or model.get("name") or model) if isinstance(model, dict) else str(model)
+            for model in models if model not in (None, "")
+        ],
         "auth": _first(record, "auth", "authType", "auth_type", "requiresAuth", "requires_auth"),
+        "resolution": {"resolved": None, "instantiable": None},
         "metadata": record,
     }
 
@@ -113,6 +120,7 @@ def _model_records(payload: Any, source: str) -> list[dict[str, Any]]:
             "id": str(model_id),
             "name": str(_first(record, "label", "name", "displayName") or model_id),
             "provider": _first(record, "provider", "providerId", "provider_id", "owned_by"),
+            "providers": [],
             "source": source,
             "metadata": record,
         })
@@ -124,7 +132,7 @@ def _fetch_source(report: DiscoveryReport, url: str, timeout: float) -> Any | No
         payload = _get_json(url, timeout)
         report.sources.append({"url": url, "status": "ok"})
         return payload
-    except Exception as exc:  # remote registries are optional
+    except Exception as exc:
         report.sources.append({"url": url, "status": "error", "error": str(exc)})
         report.errors.append({"source": url, "error": str(exc)})
         logger.debug("Discovery source failed (%s): %s", url, exc)
@@ -141,12 +149,11 @@ def discover_remote(report: DiscoveryReport, timeout: float = 12.0) -> None:
 
     for url in CUSTOM_REGISTRIES:
         payload = _fetch_source(report, url, timeout)
-        if payload is None:
-            continue
-        for item in _records(payload):
-            normalized = _provider_record(item, url)
-            if normalized:
-                report.providers.append(normalized)
+        if payload is not None:
+            for item in _records(payload):
+                normalized = _provider_record(item, url)
+                if normalized:
+                    report.providers.append(normalized)
 
     provider_url, model_url = CORE_REGISTRIES
     payload = _fetch_source(report, provider_url, timeout)
@@ -161,51 +168,168 @@ def discover_remote(report: DiscoveryReport, timeout: float = 12.0) -> None:
         report.models.extend(_model_records(payload, model_url))
 
 
+def _provider_names(provider_spec: Any) -> list[str]:
+    """Flatten G4F provider declarations into names without stringifying wrappers."""
+    if provider_spec is None:
+        return []
+    if isinstance(provider_spec, str):
+        return [provider_spec]
+    nested = getattr(provider_spec, "providers", None)
+    if nested is not None:
+        return _provider_names(nested)
+    if isinstance(provider_spec, (list, tuple, set)):
+        names: list[str] = []
+        for item in provider_spec:
+            names.extend(_provider_names(item))
+        return names
+    name = getattr(provider_spec, "__name__", None)
+    if isinstance(name, str):
+        return [name]
+    if not isinstance(provider_spec, type):
+        name = getattr(type(provider_spec), "__name__", None)
+        if isinstance(name, str) and name not in ("str", "list", "tuple"):
+            return [name]
+    return []
+
+
+def _inspect_runtime_models(report: DiscoveryReport) -> int:
+    """Read G4F's own ModelRegistry and preserve each model's provider mapping."""
+    try:
+        models_module = importlib.import_module("g4f.models")
+    except ImportError as exc:
+        report.errors.append({"source": "python://g4f.models", "error": str(exc)})
+        report.sources.append({"url": "python://g4f.models", "status": "unavailable", "error": str(exc)})
+        return 0
+
+    registry = getattr(models_module, "ModelRegistry", None)
+    all_models = getattr(registry, "all_models", None)
+    if callable(all_models):
+        model_map = all_models()
+    else:
+        model_map = getattr(getattr(models_module, "ModelUtils", None), "convert", {})
+    if not isinstance(model_map, dict):
+        model_map = {}
+
+    start_count = len(report.models)
+    for model_id, model in model_map.items():
+        if not model_id:
+            continue
+        provider_spec = getattr(model, "best_provider", None)
+        providers = _provider_names(provider_spec)
+        model_name = str(getattr(model, "name", None) or model_id)
+        report.models.append({
+            "id": str(model_id),
+            "name": model_name,
+            "provider": getattr(model, "base_provider", None),
+            "providers": providers,
+            "source": "installed-g4f-runtime",
+            "metadata": {
+                "model_type": type(model).__name__,
+                "long_name": getattr(model, "long_name", None),
+                "provider_declaration": repr(provider_spec)[:500] if provider_spec is not None else None,
+            },
+        })
+    discovered_count = len(report.models) - start_count
+    report.sources.append({
+        "url": "python://g4f.models.ModelRegistry",
+        "status": "ok",
+        "model_count": discovered_count,
+    })
+    return discovered_count
+
+
 def inspect_python_runtime(report: DiscoveryReport) -> None:
-    """Inspect the installed G4F package; no project-maintained provider list."""
+    """Inspect G4F's loader and model registry; do not infer live availability."""
     try:
         provider_module = importlib.import_module("g4f.Provider")
-        loader = getattr(provider_module, "ProviderLoader", None)
-        names = getattr(loader, "names", ()) if loader else ()
-        extra = getattr(loader, "extra", ()) if loader else ()
-        seen: set[str] = set()
-        for raw_name in [*names, *extra]:
-            name = str(raw_name)
-            if name in seen:
-                continue
-            seen.add(name)
-            try:
-                provider_cls = loader.from_name(name) if loader and hasattr(loader, "from_name") else None
-                if provider_cls is None:
-                    continue
-                provider_name = getattr(provider_cls, "__name__", name)
-                report.providers.append({
-                    "id": name,
-                    "name": provider_name,
-                    "source": "installed-g4f-runtime",
-                    "base_url": getattr(provider_cls, "url", None),
-                    "backup_url": None,
-                    "models": [],
-                    "auth": {
-                        "working": getattr(provider_cls, "working", None),
-                        "needs_auth": getattr(provider_cls, "needs_auth", None),
-                        "supports_stream": getattr(provider_cls, "supports_stream", None),
-                    },
-                    "metadata": {
-                        "module": getattr(provider_cls, "__module__", None),
-                        "class": provider_name,
-                    },
-                })
-            except Exception as exc:
-                report.errors.append({"source": f"g4f.Provider:{name}", "error": str(exc)})
-        report.sources.append({
-            "url": "python://g4f.Provider.ProviderLoader",
-            "status": "ok",
-            "provider_count": len(seen),
-        })
     except ImportError as exc:
-        report.sources.append({"url": "python://g4f", "status": "unavailable", "error": str(exc)})
-        report.errors.append({"source": "python://g4f", "error": str(exc)})
+        report.sources.append({"url": "python://g4f.Provider", "status": "unavailable", "error": str(exc)})
+        report.errors.append({"source": "python://g4f.Provider", "error": str(exc)})
+        _inspect_runtime_models(report)
+        return
+
+    loader = getattr(provider_module, "ProviderLoader", None)
+    names = list(getattr(loader, "names", ()) or ()) if loader else []
+    extra = list(getattr(loader, "extra", ()) or ()) if loader else []
+    if not names and not extra:
+        provider_utils = getattr(provider_module, "ProviderUtils", None)
+        convert = getattr(provider_utils, "convert", None)
+        keys = getattr(convert, "keys", None)
+        if callable(keys):
+            try:
+                names = list(keys())
+            except Exception as exc:
+                report.errors.append({"source": "g4f.Provider.ProviderUtils", "error": str(exc)})
+
+    candidates = list(dict.fromkeys(str(name) for name in [*names, *extra] if name))
+    resolved_count = 0
+    for name in candidates:
+        try:
+            provider_cls = loader.from_name(name) if loader and hasattr(loader, "from_name") else None
+            if provider_cls is None:
+                raise LookupError("ProviderLoader did not return a provider class")
+            resolved_count += 1
+            provider_name = getattr(provider_cls, "__name__", name)
+            module_name = getattr(provider_cls, "__module__", None)
+            needs_auth = getattr(provider_cls, "needs_auth", None)
+            declared_working = getattr(provider_cls, "working", None)
+            supports_stream = getattr(provider_cls, "supports_stream", None)
+            report.providers.append({
+                "id": name,
+                "name": provider_name,
+                "source": "installed-g4f-runtime",
+                "sources": ["installed-g4f-runtime"],
+                "base_url": getattr(provider_cls, "url", None),
+                "backup_url": None,
+                "models": [],
+                "auth": {
+                    "needs_auth": needs_auth,
+                    "working": declared_working,
+                    "supports_stream": supports_stream,
+                },
+                "resolution": {
+                    "resolved": True,
+                    "instantiable": None,
+                    "declared_working": declared_working,
+                    "auth_requirement": "required" if needs_auth is True else (
+                        "not_declared_required" if needs_auth is False else "unknown"
+                    ),
+                },
+                "metadata": {
+                    "module": module_name,
+                    "class": provider_name,
+                    "dynamic_class": module_name == "abc",
+                },
+            })
+        except Exception as exc:
+            report.providers.append({
+                "id": name,
+                "name": name,
+                "source": "installed-g4f-runtime",
+                "sources": ["installed-g4f-runtime"],
+                "base_url": None,
+                "backup_url": None,
+                "models": [],
+                "auth": {"needs_auth": None, "working": None, "supports_stream": None},
+                "resolution": {
+                    "resolved": False,
+                    "instantiable": None,
+                    "declared_working": None,
+                    "auth_requirement": "unknown",
+                },
+                "metadata": {},
+                "resolution_error": str(exc),
+            })
+            report.errors.append({"source": f"g4f.Provider:{name}", "error": str(exc)})
+
+    report.sources.append({
+        "url": "python://g4f.Provider.ProviderLoader",
+        "status": "ok",
+        "enumerated_count": len(candidates),
+        "resolved_count": resolved_count,
+        "unresolved_count": len(candidates) - resolved_count,
+    })
+    _inspect_runtime_models(report)
 
 
 def _deduplicate(report: DiscoveryReport) -> None:
@@ -213,25 +337,43 @@ def _deduplicate(report: DiscoveryReport) -> None:
     for item in report.providers:
         key = str(item["id"]).casefold()
         if key not in providers:
+            item.setdefault("sources", [item.get("source", "unknown")])
+            item.setdefault("resolution", {"resolved": None, "instantiable": None})
             providers[key] = item
             continue
+
         existing = providers[key]
-        existing["sources"] = sorted(set(existing.get("sources", [existing["source"]]) + [item["source"]]))
+        existing["sources"] = sorted(set(existing.get("sources", []) + item.get("sources", [item.get("source", "unknown")])))
         existing["models"] = sorted(set(existing.get("models", []) + item.get("models", [])))
-        # Keep runtime metadata and remote endpoints together instead of discarding provenance.
-        if item["source"] == "installed-g4f-runtime":
-            existing["runtime"] = item.get("metadata", {})
         if item.get("base_url") and not existing.get("base_url"):
             existing["base_url"] = item["base_url"]
         if item.get("backup_url") and not existing.get("backup_url"):
             existing["backup_url"] = item["backup_url"]
+        if item.get("resolution", {}).get("resolved") is True:
+            existing["resolution"] = item["resolution"]
+            existing["runtime"] = item.get("metadata", {})
+            existing["auth"] = item.get("auth", existing.get("auth", {}))
+        elif item.get("resolution", {}).get("resolved") is False and existing.get("resolution", {}).get("resolved") is None:
+            existing["resolution"] = item["resolution"]
+            existing["resolution_error"] = item.get("resolution_error")
     report.providers = sorted(providers.values(), key=lambda item: item["id"].casefold())
 
     models: dict[tuple[str, str], dict[str, Any]] = {}
     for item in report.models:
         key = (str(item["id"]).casefold(), str(item.get("provider") or "").casefold())
-        models.setdefault(key, item)
+        if key not in models:
+            models[key] = item
+        else:
+            models[key].setdefault("providers", [])
+            models[key]["providers"] = sorted(set(models[key]["providers"] + item.get("providers", [])))
     report.models = sorted(models.values(), key=lambda item: item["id"].casefold())
+
+    provider_index = {item["id"].casefold(): item for item in report.providers}
+    for model in report.models:
+        for provider_name in model.get("providers", []):
+            provider = provider_index.get(str(provider_name).casefold())
+            if provider is not None:
+                provider["models"] = sorted(set(provider.get("models", []) + [model["id"]]))
 
 
 def discover(timeout: float = 12.0, remote: bool = True, runtime: bool = True) -> DiscoveryReport:
