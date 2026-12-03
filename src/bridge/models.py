@@ -1,5 +1,6 @@
-import json, sys, logging, requests
+import asyncio, json, sys, logging, requests
 from .utils import BACKENDS
+from .native_g4f import create_chat_completion, normalize_chunk
 
 logger = logging.getLogger("g4f-bridge.models")
 
@@ -265,6 +266,33 @@ def test_model_live(model_obj):
         }],
         "stream": True
     }
+
+    if model_obj.get("native"):
+        async def _probe_native():
+            stream = await create_chat_completion(payload, model_obj)
+            saw_content = False
+            saw_tool_call = False
+            async for item in stream:
+                chunk = normalize_chunk(item, model_id, "chatcmpl-native-probe", 0)
+                for choice in chunk.get("choices", []):
+                    delta = choice.get("delta", {})
+                    if delta.get("content"):
+                        saw_content = True
+                    if delta.get("tool_calls"):
+                        saw_tool_call = True
+                        return True
+            return saw_tool_call or saw_content
+
+        try:
+            passed = asyncio.run(_probe_native())
+            if passed:
+                logger.info("    Native provider returned a streamed response")
+            else:
+                logger.warning("    Native provider returned an empty stream")
+            return passed
+        except Exception as exc:
+            logger.warning("    Native provider test failed: %s", exc)
+            return False
 
     headers = {
         "Authorization": f"Bearer {BACKENDS[backend]['key']}",
