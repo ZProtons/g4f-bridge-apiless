@@ -410,6 +410,39 @@ async def gemini_generate_content(request: Request, model_path: str, stream=Fals
 
     backend = model_obj["backend"]
     actual_model_id = model_obj["id"]
+
+    if model_obj.get("native"):
+        openai_payload = _gemini_to_openai(payload, actual_model_id)
+        try:
+            result = await create_chat_completion(openai_payload, model_obj)
+            if stream:
+                completion_id = f"chatcmpl-{uuid.uuid4().hex}"
+                created = int(time.time())
+
+                async def native_gemini_stream():
+                    try:
+                        async for item in result:
+                            chunk = normalize_chunk(item, model_label, completion_id, created)
+                            gemini_chunk = _openai_chunk_to_gemini_chunk(chunk, completion_id)
+                            if gemini_chunk:
+                                yield f"data: {json.dumps(gemini_chunk)}\\n\\n".encode("utf-8")
+                        yield b"data: [DONE]\\n\\n"
+                    except Exception as exc:
+                        logger.exception("Native G4F Gemini stream failed")
+                        error = {"error": {"code": 502, "message": str(exc), "status": "UPSTREAM_ERROR"}}
+                        yield f"data: {json.dumps(error)}\\n\\n".encode("utf-8")
+
+                return StreamingResponse(native_gemini_stream(), media_type="text/event-stream")
+
+            response = normalize_completion(result, model_label)
+            return JSONResponse(content=_openai_to_gemini_response(response, model_label))
+        except NativeProviderError as exc:
+            logger.warning("Native G4F provider resolution failed: %s", exc)
+            return JSONResponse(status_code=503, content={"error": {"code": 503, "message": str(exc), "status": "UNAVAILABLE"}})
+        except Exception as exc:
+            logger.exception("Native G4F Gemini completion failed")
+            return JSONResponse(status_code=502, content={"error": {"code": 502, "message": str(exc), "status": "UPSTREAM_ERROR"}})
+
     backend_url = BACKENDS[backend]["url"]
     backend_key = BACKENDS[backend]["key"]
 
@@ -1093,21 +1126,21 @@ def cli_main():
     setup_logging()
 
     parser = argparse.ArgumentParser(
-        description="G4F Bridge - Multi-tool API bridge for G4F, EAON, and PA proxy networks",
+        description="G4F Bridge - OpenAI-compatible bridge using native G4F providers",
         formatter_class=argparse.RawTextHelpFormatter
     )
     parser.add_argument("--keys", action="store_true",
                         help="Deprecated: native G4F mode does not require a gateway API key")
     parser.add_argument("-l", "--list", nargs='?', const=-1, default=None, type=int,
-                        help="List models from all providers. Optionally limit count (e.g. -l 10)")
+                        help="List models available in the installed G4F runtime. Optionally limit count (e.g. -l 10)")
     parser.add_argument("-m", "--model", type=str, nargs="+",
                         help="Search for models matching terms (e.g. -m gpt deepseek)")
     parser.add_argument("-t", "--test", action="store_true",
                         help="Test selected models before adding them")
     parser.add_argument("-b", "--best", nargs='?', const=-1, default=None, type=int,
-                        help="Extract top N G4F models and EAON plus-tier models")
+                        help="Select top N models from the installed G4F runtime")
     parser.add_argument("-s", "--setup", action="store_true",
-                        help="Run API key setup wizard")
+                        help="Deprecated: native G4F mode does not require a gateway key")
     parser.add_argument("--target", nargs="+", choices=TARGET_CHOICES, default=None,
                         help=f"Target tools (default: all installed tools). Choices: {', '.join(TARGET_CHOICES)}")
     args = parser.parse_args()
