@@ -214,38 +214,46 @@ async def anthropic_messages(request: Request):
     backend = model_obj["backend"]
     actual_model_id = model_obj["id"]
 
-    # Native G4F models are executed through explicitly mapped provider classes.
-    # This branch must run before looking up BACKENDS: native mode has no gateway URL/key.
+    # Native G4F execution: translate Anthropic input locally, then call G4F's
+    # explicitly mapped provider classes. No gateway URL or key is involved.
     if model_obj.get("native"):
-        payload["model"] = actual_model_id
-        payload = _normalize_openai_messages(payload)
+        openai_payload = _anthropic_to_openai(payload)
+        openai_payload["model"] = actual_model_id
         try:
-            result = await create_chat_completion(payload, model_obj)
+            result = await create_chat_completion(openai_payload, model_obj)
             if payload.get("stream", False):
-                completion_id = f"chatcmpl-{uuid.uuid4().hex}"
-                created = int(time.time())
+                msg_id = f"msg_{uuid.uuid4().hex[:24]}"
 
-                async def native_stream_generator():
+                async def native_anthropic_stream():
+                    is_first = True
                     try:
                         async for item in result:
-                            chunk = normalize_chunk(item, requested_label, completion_id, created)
-                            yield f"data: {json.dumps(chunk)}\\n\\n".encode("utf-8")
-                        yield b"data: [DONE]\\n\\n"
+                            chunk = normalize_chunk(item, requested_label, f"chatcmpl-{uuid.uuid4().hex}", int(time.time()))
+                            events, is_first = _openai_chunk_to_anthropic_events(
+                                chunk, msg_id, requested_label, is_first
+                            )
+                            for event in events:
+                                yield f"event: {event['type']}\\ndata: {json.dumps(event)}\\n\\n".encode("utf-8")
+                        yield f"event: message_stop\\ndata: {json.dumps({'type': 'message_stop'})}\\n\\n".encode("utf-8")
                     except Exception as exc:
-                        logger.exception("Native G4F stream failed")
-                        error = {"error": {"message": str(exc), "type": "server_error"}}
-                        yield f"data: {json.dumps(error)}\\n\\n".encode("utf-8")
+                        logger.exception("Native G4F Anthropic stream failed")
+                        error = {"type": "error", "error": {"type": "api_error", "message": str(exc)}}
+                        yield f"event: error\\ndata: {json.dumps(error)}\\n\\n".encode("utf-8")
 
-                return StreamingResponse(native_stream_generator(), media_type="text/event-stream")
+                return StreamingResponse(native_anthropic_stream(), media_type="text/event-stream")
 
             response = normalize_completion(result, requested_label)
-            return JSONResponse(content=response)
+            return JSONResponse(content=_openai_response_to_anthropic(response, requested_label))
         except NativeProviderError as exc:
             logger.warning("Native G4F provider resolution failed: %s", exc)
-            return JSONResponse(status_code=503, content={"error": str(exc)})
+            return JSONResponse(status_code=503, content={
+                "type": "error", "error": {"type": "api_error", "message": str(exc)}
+            })
         except Exception as exc:
-            logger.exception("Native G4F completion failed")
-            return JSONResponse(status_code=502, content={"error": str(exc)})
+            logger.exception("Native G4F Anthropic completion failed")
+            return JSONResponse(status_code=502, content={
+                "type": "error", "error": {"type": "api_error", "message": str(exc)}
+            })
 
     backend_url = BACKENDS[backend]["url"]
     backend_key = BACKENDS[backend]["key"]
@@ -735,6 +743,38 @@ async def chat_completions(request: Request):
         return JSONResponse(status_code=400, content={"error": f"Model '{requested_label}' not recognized."})
     backend = model_obj["backend"]
     actual_model_id = model_obj["id"]
+
+    if model_obj.get("native"):
+        payload["model"] = actual_model_id
+        payload = _normalize_openai_messages(payload)
+        try:
+            result = await create_chat_completion(payload, model_obj)
+            if payload.get("stream", False):
+                completion_id = f"chatcmpl-{uuid.uuid4().hex}"
+                created = int(time.time())
+
+                async def native_stream_generator():
+                    try:
+                        async for item in result:
+                            chunk = normalize_chunk(item, requested_label, completion_id, created)
+                            yield f"data: {json.dumps(chunk)}\\n\\n".encode("utf-8")
+                        yield b"data: [DONE]\\n\\n"
+                    except Exception as exc:
+                        logger.exception("Native G4F stream failed")
+                        error = {"error": {"message": str(exc), "type": "server_error"}}
+                        yield f"data: {json.dumps(error)}\\n\\n".encode("utf-8")
+
+                return StreamingResponse(native_stream_generator(), media_type="text/event-stream")
+
+            response = normalize_completion(result, requested_label)
+            return JSONResponse(content=response)
+        except NativeProviderError as exc:
+            logger.warning("Native G4F provider resolution failed: %s", exc)
+            return JSONResponse(status_code=503, content={"error": str(exc)})
+        except Exception as exc:
+            logger.exception("Native G4F completion failed")
+            return JSONResponse(status_code=502, content={"error": str(exc)})
+
     backend_url = BACKENDS[backend]["url"]
     backend_key = BACKENDS[backend]["key"]
 
