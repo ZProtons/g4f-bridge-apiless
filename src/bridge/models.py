@@ -16,94 +16,37 @@ def _resolve_model(requested_label):
     return None
 
 def get_all_models():
+    """Build the model catalogue from the installed G4F runtime, not a gateway."""
+    from .discovery import discover
+
+    report = discover(remote=False, runtime=True)
     all_models = []
-    # G4F family (g4f.space gateway + its PA providers): models are listed
-    # per upstream server (e.g. "crowllm.com:glm-5.2"), which pins requests
-    # to a server that may be down. Dedupe by the clean upstream name and
-    # let the gateway auto-route to a working provider.
-    g4f_by_name = {}
+    for entry in report.models:
+        model_id = str(entry.get("id") or "").strip()
+        providers = entry.get("providers") or []
+        # A model without a declared provider cannot be invoked natively. Keep
+        # it in discovery output, but do not advertise it as a usable bridge model.
+        if not model_id or not providers:
+            continue
+        all_models.append({
+            "id": model_id,
+            "label": model_id,
+            "model": model_id,
+            "requests": 0,
+            "backend": "G4F",
+            "providers": providers,
+            "native": True,
+        })
 
-    if "G4F" in BACKENDS:
-        logger.info(f"Fetching models from {BACKENDS['G4F']['url']}/models")
-        try:
-            resp = requests.get(
-                f"{BACKENDS['G4F']['url']}/models",
-                headers={"Authorization": f"Bearer {BACKENDS['G4F']['key']}"}
-            )
-            resp.raise_for_status()
-            data = resp.json().get("data", [])
-            for m in data:
-                name = (m.get("model") or m.get("id") or "").strip()
-                if not name or name == "auto":
-                    continue
-                existing = g4f_by_name.get(name)
-                if existing is None or m.get("requests", 0) > existing.get("requests", 0):
-                    g4f_by_name[name] = {
-                        "id": name,
-                        "label": name,
-                        "model": name,
-                        "requests": m.get("requests", 0),
-                        "backend": "G4F"
-                    }
-        except Exception as e:
-            logger.warning(f"Failed to fetch G4F models: {e}")
-
-    if "EAON" in BACKENDS:
-        eaon_models = fetch_eaon_catalog()
-        all_models.extend(eaon_models)
-        before = len([m for m in all_models if m["backend"] == "EAON"])
-        monitor_operational = fetch_eaon_monitor()
-        if monitor_operational:
-            all_models = [m for m in all_models if m["backend"] != "EAON" or m["id"] in monitor_operational]
-            after = len([m for m in all_models if m["backend"] == "EAON"])
-            if before > after:
-                logger.info(f"  -> Filtered out {before - after} non-operational EAON models")
-
-    if "EAON" in BACKENDS:
-        all_models.extend(fetch_eaon_static_beta_models())
-
-    if "AGENTROUTER" in BACKENDS:
-        all_models.extend(fetch_agentrouter_models())
-
-    if "PA" in BACKENDS:
-        pa_url = BACKENDS["PA"]["url"].rstrip("/")
-        logger.info(f"Fetching PA providers from {pa_url}/pa/providers")
-        try:
-            resp = requests.get(f"{pa_url}/pa/providers", timeout=15)
-            if resp.status_code == 200:
-                providers = resp.json()
-                pa_new = 0
-                for prov in providers:
-                    for mid in prov.get("models", []):
-                        name = (mid or "").strip()
-                        if not name or name == "auto":
-                            continue
-                        if name not in g4f_by_name:
-                            g4f_by_name[name] = {
-                                "id": name,
-                                "label": name,
-                                "model": name,
-                                "requests": 0,
-                                "backend": "G4F"
-                            }
-                            pa_new += 1
-                logger.info(f"  -> {len(g4f_by_name)} G4F models ({pa_new} unique from PA providers)")
-            else:
-                logger.warning(f"PA providers endpoint returned {resp.status_code}")
-        except Exception as e:
-            logger.warning(f"Failed to fetch PA providers: {e}")
-
-    all_models.extend(g4f_by_name.values())
-
-    if "OMNIROUTE" in BACKENDS:
-        all_models.extend(fetch_omniroute_models())
-
-    if "RE" in BACKENDS:
-        all_models.extend(fetch_re_models())
-
-    all_models = sorted(all_models, key=lambda x: x["requests"], reverse=True)
+    all_models.sort(key=lambda item: item["label"].casefold())
+    logger.info(
+        "Loaded %d native G4F models from the installed runtime (%d models omitted: no provider mapping)",
+        len(all_models),
+        len(report.models) - len(all_models),
+    )
+    for source_error in report.errors:
+        logger.debug("G4F discovery issue at %s: %s", source_error.get("source"), source_error.get("error"))
     return all_models
-
 def fetch_re_models():
     if "RE" not in BACKENDS:
         return []
