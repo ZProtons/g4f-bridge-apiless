@@ -10,7 +10,6 @@ from fastapi.middleware.cors import CORSMiddleware
 from .utils import (
     BACKENDS, STRIP_PARAMS_BY_BACKEND,
     ALL_TARGETS, TARGET_CHOICES,
-    load_or_prompt_keys, manage_keys,
     _run_preflight_checks, _detect_config_conflicts,
     _safe_write_json, setup_logging,
     _detect_installed_targets,
@@ -1024,7 +1023,7 @@ def cli_main():
         formatter_class=argparse.RawTextHelpFormatter
     )
     parser.add_argument("--keys", action="store_true",
-                        help="Manage API keys (G4F, EAON)")
+                        help="Deprecated: native G4F mode does not require a gateway API key")
     parser.add_argument("-l", "--list", nargs='?', const=-1, default=None, type=int,
                         help="List models from all providers. Optionally limit count (e.g. -l 10)")
     parser.add_argument("-m", "--model", type=str, nargs="+",
@@ -1040,10 +1039,10 @@ def cli_main():
     args = parser.parse_args()
 
     if args.keys:
-        manage_keys()
+        logger.info("Native G4F mode does not require a G4F gateway API key.")
         return
 
-    load_or_prompt_keys(force_setup=args.setup)
+    logger.info("Using native G4F providers; no G4F gateway API key is configured.")
 
     if args.list is not None:
         all_models = get_all_models()
