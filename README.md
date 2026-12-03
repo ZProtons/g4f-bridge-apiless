@@ -179,8 +179,16 @@ errors, and optional authentication hints. Runtime discovery reads G4F's own
 ModelRegistry and prefers its generated `g4f.models.__models__` mapping for model-to-provider
 candidates. Provider order is preserved because it can represent fallback priority. Models
 with no configured provider are marked `provider_mapping_status: "none_declared"`; this
-is distinct from a failed provider lookup. Provider names that could not be resolved are
-reported instead of silently dropped.
+is distinct from a failed provider lookup.
+
+The runtime report keeps `ProviderLoader.names` (primary loader inventory) separate
+from `ProviderLoader.extra` (supplemental exports). Both inventories are inspected, but
+an entry in `extra` is not assumed to be resolvable by `from_name()`. Provider records
+include their `inventory_sources`, and unresolved records include a `failure_kind` and
+the original exception type/message. Loader source counts report primary and supplemental
+inventory sizes separately. This prevents supplemental symbols such as route helpers or
+provider exports without a loader dispatch path from being misreported as ordinary
+provider-class import failures.
 
 Provider metadata is not a health check: `working` and `needs_auth` are declarations
 from the installed provider class, not live test results. `resolved` means only that
