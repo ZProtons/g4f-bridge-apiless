@@ -175,9 +175,15 @@ python -m src.bridge.discovery --no-runtime --pretty # remote registries only
 ```
 
 The JSON report records provider/model metadata, discovery provenance, source
-errors, and optional authentication hints. Discovery is not a health check: an
-advertised provider is not assumed to be working. Provider/model probing and
-native request routing are subsequent milestones.
+errors, and optional authentication hints. Runtime discovery reads G4F's own
+ModelRegistry and preserves each model's declared provider list. It also reports
+provider names that could not be resolved instead of silently dropping them.
+
+Provider metadata is not a health check: `working` and `needs_auth` are declarations
+from the installed provider class, not live test results. `resolved` means only that
+the G4F loader returned a provider class; `instantiable` and live availability remain
+unknown until separately tested. Provider/model probing and native request routing
+are subsequent milestones.
 
 **API-key boundary:** this project aims to remove dependence on a G4F-hosted
 gateway key. Individual upstream providers may still require their own API keys,
