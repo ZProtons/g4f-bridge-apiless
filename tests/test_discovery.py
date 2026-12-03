@@ -4,6 +4,7 @@ from unittest.mock import patch
 
 from src.bridge.discovery.registry import (
     _inspect_runtime_models,
+    inspect_python_runtime,
     _ordered_unique,
     _deduplicate,
     _model_records,
@@ -69,6 +70,64 @@ class DiscoveryNormalizationTests(unittest.TestCase):
         self.assertEqual(report.models[0]["metadata"]["provider_declaration_type"], "IterListProvider")
         self.assertNotIn("provider_declaration", report.models[0]["metadata"])
         self.assertEqual(report.models[0]["provider_mapping_status"], "declared")
+
+    def test_runtime_distinguishes_primary_and_extra_provider_inventory(self):
+        class Alpha:
+            needs_auth = False
+            working = True
+            supports_stream = True
+
+        class OpenaiTemplate:
+            needs_auth = True
+            working = False
+            supports_stream = False
+
+        class FakeLoader:
+            names = ["Alpha"]
+            extra = ["APIRoute", "OpenaiTemplate", "Together"]
+
+            @staticmethod
+            def from_name(name):
+                if name == "Alpha":
+                    return Alpha
+                if name == "OpenaiTemplate":
+                    return OpenaiTemplate
+                raise ImportError(f"Provider not found: {name}")
+
+        provider_module = SimpleNamespace(ProviderLoader=FakeLoader)
+        models_module = SimpleNamespace(
+            ModelRegistry=SimpleNamespace(all_models=lambda: {}),
+            __models__={},
+        )
+
+        def fake_import(name):
+            return provider_module if name == "g4f.Provider" else models_module
+
+        report = DiscoveryReport()
+        with patch("src.bridge.discovery.registry.importlib.import_module", side_effect=fake_import):
+            inspect_python_runtime(report)
+
+        loader_source = next(
+            source for source in report.sources
+            if source["url"] == "python://g4f.Provider.ProviderLoader"
+        )
+        self.assertEqual(loader_source["primary_count"], 1)
+        self.assertEqual(loader_source["extra_count"], 3)
+        self.assertEqual(loader_source["resolved_count"], 2)
+        self.assertEqual(loader_source["unresolved_count"], 2)
+        self.assertEqual(loader_source["resolved_by_inventory"]["names"], 1)
+        self.assertEqual(loader_source["resolved_by_inventory"]["extra"], 1)
+
+        providers = {item["id"]: item for item in report.providers}
+        self.assertEqual(providers["Alpha"]["metadata"]["inventory_sources"], ["names"])
+        self.assertEqual(providers["OpenaiTemplate"]["metadata"]["inventory_sources"], ["extra"])
+        self.assertEqual(
+            providers["Together"]["resolution"]["failure_kind"],
+            "not_registered_with_loader",
+        )
+        together_error = next(error for error in report.errors if error["source"] == "g4f.Provider:Together")
+        self.assertEqual(together_error["inventory_sources"], "extra")
+        self.assertEqual(together_error["error_type"], "ImportError")
 
     def test_runtime_marks_missing_provider_mapping(self):
         model = SimpleNamespace(
