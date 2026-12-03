@@ -233,12 +233,12 @@ async def anthropic_messages(request: Request):
                                 chunk, msg_id, requested_label, is_first
                             )
                             for event in events:
-                                yield f"event: {event['type']}\\ndata: {json.dumps(event)}\\n\\n".encode("utf-8")
-                        yield f"event: message_stop\\ndata: {json.dumps({'type': 'message_stop'})}\\n\\n".encode("utf-8")
+                                yield f"event: {event['type']}\ndata: {json.dumps(event)}\n\n".encode("utf-8")
+                        yield f"event: message_stop\ndata: {json.dumps({'type': 'message_stop'})}\n\n".encode("utf-8")
                     except Exception as exc:
                         logger.exception("Native G4F Anthropic stream failed")
                         error = {"type": "error", "error": {"type": "api_error", "message": str(exc)}}
-                        yield f"event: error\\ndata: {json.dumps(error)}\\n\\n".encode("utf-8")
+                        yield f"event: error\ndata: {json.dumps(error)}\n\n".encode("utf-8")
 
                 return StreamingResponse(native_anthropic_stream(), media_type="text/event-stream")
 
@@ -757,12 +757,12 @@ async def chat_completions(request: Request):
                     try:
                         async for item in result:
                             chunk = normalize_chunk(item, requested_label, completion_id, created)
-                            yield f"data: {json.dumps(chunk)}\\n\\n".encode("utf-8")
-                        yield b"data: [DONE]\\n\\n"
+                            yield f"data: {json.dumps(chunk)}\n\n".encode("utf-8")
+                        yield b"data: [DONE]\n\n"
                     except Exception as exc:
                         logger.exception("Native G4F stream failed")
                         error = {"error": {"message": str(exc), "type": "server_error"}}
-                        yield f"data: {json.dumps(error)}\\n\\n".encode("utf-8")
+                        yield f"data: {json.dumps(error)}\n\n".encode("utf-8")
 
                 return StreamingResponse(native_stream_generator(), media_type="text/event-stream")
 
