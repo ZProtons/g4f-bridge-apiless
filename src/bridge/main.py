@@ -1184,8 +1184,9 @@ def cli_main():
         targets = args.target
 
     if args.setup:
+        logger.info("Native G4F mode does not require a gateway-key setup wizard.")
         if not args.model and args.best is None:
-            sys.exit(0)
+            return
 
     if args.model or args.best is not None or not args.setup:
         if args.model or args.best is not None:
