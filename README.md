@@ -42,9 +42,9 @@ The bridge discovers models from the installed G4F runtime and invokes their dec
 
 **TUI**
 ```
-g4f-bridge                Auto: first run → wizard, else → dashboard
-g4f-bridge setup          Setup wizard
-g4f-bridge config         IDEs, settings, API keys
+g4f-bridge                Start the bridge dashboard
+g4f-bridge setup          Deprecated (no gateway-key setup required)
+g4f-bridge config         IDE targets and settings
 g4f-bridge models         Model picker
 g4f-bridge dashboard      Live logs
 ```
@@ -144,17 +144,17 @@ g4f-bridge/
 
 ---
 
-## API-less G4F discovery (work in progress)
+## Native G4F execution and discovery
 
 The fork adds source-driven provider discovery. It reads the same registries used by
 the G4F provider documentation and inspects the installed G4F Python runtime. It
 does not maintain a second hardcoded provider catalogue.
 
-Run discovery independently of the bridge's existing API-key setup:
+Inspect the installed runtime without contacting remote registries:
 
 ```bash
 python -m pip install -e .
-python -m src.bridge.discovery --pretty
+python -m src.bridge.discovery --no-remote --pretty
 ```
 
 Useful modes:
