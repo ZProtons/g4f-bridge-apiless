@@ -166,14 +166,39 @@ async def create_chat_completion(payload: dict[str, Any], model: dict[str, Any])
     arguments["model"] = model["id"]
     arguments.pop("stream", None)
 
+    def translate_auth_error(exc: Exception):
+        if type(exc).__name__ == "MissingAuthError":
+            return NativeProviderError(
+                "The selected G4F provider requires an upstream API key; "
+                "it is not usable in API-less mode. Choose a provider that does not require credentials."
+            )
+        return exc
+
     if payload.get("stream", False):
-        return client.chat.completions.stream(**arguments)
+        try:
+            response = client.chat.completions.stream(**arguments)
+        except Exception as exc:
+            translated = translate_auth_error(exc)
+            if translated is not exc:
+                raise translated from exc
+            raise
+
+        async def guarded_stream():
+            try:
+                async for chunk in response:
+                    yield chunk
+            except Exception as exc:
+                translated = translate_auth_error(exc)
+                if translated is not exc:
+                    raise translated from exc
+                raise
+
+        return guarded_stream()
+
     try:
         return await client.chat.completions.create(**arguments)
     except Exception as exc:
-        if type(exc).__name__ == "MissingAuthError":
-            raise NativeProviderError(
-                "The selected G4F provider requires an upstream API key; "
-                "it is not usable in API-less mode. Choose a provider that does not require credentials."
-            ) from exc
+        translated = translate_auth_error(exc)
+        if translated is not exc:
+            raise translated from exc
         raise
