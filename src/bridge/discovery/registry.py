@@ -280,24 +280,43 @@ def inspect_python_runtime(report: DiscoveryReport) -> None:
     loader = getattr(provider_module, "ProviderLoader", None)
     names = list(getattr(loader, "names", ()) or ()) if loader else []
     extra = list(getattr(loader, "extra", ()) or ()) if loader else []
-    if not names and not extra:
+    inventory: dict[str, list[str]] = {}
+
+    for source_name, entries in (("names", names), ("extra", extra)):
+        for entry in entries:
+            name = str(entry).strip()
+            if name:
+                inventory.setdefault(name, [])
+                if source_name not in inventory[name]:
+                    inventory[name].append(source_name)
+
+    if not inventory:
         provider_utils = getattr(provider_module, "ProviderUtils", None)
         convert = getattr(provider_utils, "convert", None)
         keys = getattr(convert, "keys", None)
         if callable(keys):
             try:
-                names = list(keys())
+                for entry in keys():
+                    name = str(entry).strip()
+                    if name:
+                        inventory.setdefault(name, []).append("provider_utils.convert")
             except Exception as exc:
-                report.errors.append({"source": "g4f.Provider.ProviderUtils", "error": str(exc)})
+                report.errors.append({
+                    "source": "g4f.Provider.ProviderUtils",
+                    "error": str(exc),
+                    "error_type": type(exc).__name__,
+                })
 
-    candidates = list(dict.fromkeys(str(name) for name in [*names, *extra] if name))
     resolved_count = 0
-    for name in candidates:
+    resolved_by_inventory = {"names": 0, "extra": 0, "provider_utils.convert": 0}
+    for name, inventory_sources in inventory.items():
         try:
             provider_cls = loader.from_name(name) if loader and hasattr(loader, "from_name") else None
             if provider_cls is None:
                 raise LookupError("ProviderLoader did not return a provider class")
             resolved_count += 1
+            for source_name in inventory_sources:
+                resolved_by_inventory[source_name] = resolved_by_inventory.get(source_name, 0) + 1
             provider_name = getattr(provider_cls, "__name__", name)
             module_name = getattr(provider_cls, "__module__", None)
             needs_auth = getattr(provider_cls, "needs_auth", None)
@@ -328,9 +347,17 @@ def inspect_python_runtime(report: DiscoveryReport) -> None:
                     "module": module_name,
                     "class": provider_name,
                     "dynamic_class": module_name == "abc",
+                    "inventory_sources": inventory_sources,
                 },
             })
         except Exception as exc:
+            message = str(exc)
+            failure_kind = (
+                "not_registered_with_loader"
+                if isinstance(exc, ImportError) and message.startswith(f"Provider not found: {name}")
+                else "import_error" if isinstance(exc, ImportError)
+                else type(exc).__name__.lower()
+            )
             report.providers.append({
                 "id": name,
                 "name": name,
@@ -345,18 +372,30 @@ def inspect_python_runtime(report: DiscoveryReport) -> None:
                     "instantiable": None,
                     "declared_working": None,
                     "auth_requirement": "unknown",
+                    "failure_kind": failure_kind,
                 },
-                "metadata": {},
-                "resolution_error": str(exc),
+                "metadata": {"inventory_sources": inventory_sources},
+                "resolution_error": message,
             })
-            report.errors.append({"source": f"g4f.Provider:{name}", "error": str(exc)})
+            report.errors.append({
+                "source": f"g4f.Provider:{name}",
+                "error": message,
+                "error_type": type(exc).__name__,
+                "inventory_sources": ",".join(inventory_sources),
+                "failure_kind": failure_kind,
+            })
 
+    primary_count = sum("names" in sources for sources in inventory.values())
+    extra_count = sum("extra" in sources for sources in inventory.values())
     report.sources.append({
         "url": "python://g4f.Provider.ProviderLoader",
         "status": "ok",
-        "enumerated_count": len(candidates),
+        "enumerated_count": len(inventory),
+        "primary_count": primary_count,
+        "extra_count": extra_count,
         "resolved_count": resolved_count,
-        "unresolved_count": len(candidates) - resolved_count,
+        "unresolved_count": len(inventory) - resolved_count,
+        "resolved_by_inventory": resolved_by_inventory,
     })
     _inspect_runtime_models(report)
 
