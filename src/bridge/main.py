@@ -1143,7 +1143,7 @@ def cli_main():
     parser.add_argument("-t", "--test", action="store_true",
                         help="Test selected models before adding them")
     parser.add_argument("-b", "--best", nargs='?', const=-1, default=None, type=int,
-                        help="Select top N models from the installed G4F runtime")
+                        help="Select the first N discovered models from the installed G4F runtime")
     parser.add_argument("-s", "--setup", action="store_true",
                         help="Deprecated: native G4F mode does not require a gateway key")
     parser.add_argument("--target", nargs="+", choices=TARGET_CHOICES, default=None,
@@ -1163,10 +1163,10 @@ def cli_main():
             sys.exit(1)
         limit = None if args.list == -1 else args.list
         if limit is not None and limit < len(all_models):
-            print(f"\nTop {limit} models (sorted by popularity):\n")
+            print(f"\nFirst {limit} models from the local G4F catalogue:\n")
             models_to_show = all_models[:limit]
         else:
-            print(f"\nAll {len(all_models)} models (sorted by popularity):\n")
+            print(f"\nAll {len(all_models)} models from the local G4F catalogue:\n")
             models_to_show = all_models
         for i, m in enumerate(models_to_show, 1):
             backend_tag = m.get("backend", "?")
