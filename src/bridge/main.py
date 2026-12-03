@@ -511,6 +511,40 @@ async def responses_create(request: Request):
         })
     backend = model_obj["backend"]
     actual_model_id = model_obj["id"]
+
+    if model_obj.get("native"):
+        openai_payload = _responses_to_openai(payload)
+        openai_payload["model"] = actual_model_id
+        try:
+            result = await create_chat_completion(openai_payload, model_obj)
+            if payload.get("stream", False):
+                resp_id = f"resp_{uuid.uuid4().hex[:24]}"
+
+                async def native_responses_stream():
+                    state = {}
+                    try:
+                        async for item in result:
+                            chunk = normalize_chunk(item, requested_label, f"chatcmpl-{uuid.uuid4().hex}", int(time.time()))
+                            events = _openai_chunk_to_responses_events(chunk, resp_id, state)
+                            for event in events:
+                                yield f"data: {json.dumps(event)}\\n\\n".encode("utf-8")
+                        yield b"data: [DONE]\\n\\n"
+                    except Exception as exc:
+                        logger.exception("Native G4F Responses stream failed")
+                        error = {"error": {"message": str(exc), "type": "server_error"}}
+                        yield f"data: {json.dumps(error)}\\n\\n".encode("utf-8")
+
+                return StreamingResponse(native_responses_stream(), media_type="text/event-stream")
+
+            response = normalize_completion(result, requested_label)
+            return JSONResponse(content=_openai_to_responses_response(response))
+        except NativeProviderError as exc:
+            logger.warning("Native G4F provider resolution failed: %s", exc)
+            return JSONResponse(status_code=503, content={"error": str(exc)})
+        except Exception as exc:
+            logger.exception("Native G4F Responses completion failed")
+            return JSONResponse(status_code=502, content={"error": str(exc)})
+
     backend_url = BACKENDS[backend]["url"]
     backend_key = BACKENDS[backend]["key"]
 
