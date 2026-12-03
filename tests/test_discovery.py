@@ -62,7 +62,7 @@ class DiscoveryNormalizationTests(unittest.TestCase):
         with patch("src.bridge.discovery.registry.importlib.import_module", return_value=fake_module):
             _inspect_runtime_models(report)
         self.assertEqual(report.models[0]["providers"], ["Preferred", "Fallback"])
-        self.assertEqual(report.models[0]["provider_mapping_source"], "g4f.models.__models__")
+        self.assertEqual(report.models[0]["metadata"]["provider_mapping_source"], "g4f.models.__models__")
         self.assertEqual(report.models[0]["provider_mapping_status"], "declared")
 
     def test_runtime_marks_missing_provider_mapping(self):
