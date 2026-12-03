@@ -67,7 +67,7 @@ def build_provider(provider_names: list[str]) -> Any:
                 raise TypeError(f"ProviderLoader returned {type(provider_class).__name__}, not a class")
             relay_reason = _provider_rejection_reason(name, provider_class)
             if relay_reason:
-                failures.append(f"{name}: rejected by API-less provider policy: {relay_reason}")
+                failures.append(f"{name}: blocked by no-relay policy / API-less policy: {relay_reason}")
                 continue
             resolved.append(provider_class)
         except Exception as exc:
