@@ -192,8 +192,14 @@ def _provider_names(provider_spec: Any) -> list[str]:
     return []
 
 
+def _ordered_unique(values: list[str]) -> list[str]:
+    """Deduplicate names without changing G4F's declared provider priority."""
+    return list(dict.fromkeys(value for value in values if value))
+
+
 def _inspect_runtime_models(report: DiscoveryReport) -> int:
-    """Read G4F's own ModelRegistry and preserve each model's provider mapping."""
+    """Read G4F's registry and its generated model-to-provider mapping."""
+
     try:
         models_module = importlib.import_module("g4f.models")
     except ImportError as exc:
@@ -210,22 +216,38 @@ def _inspect_runtime_models(report: DiscoveryReport) -> int:
     if not isinstance(model_map, dict):
         model_map = {}
 
+    # G4F builds this mapping from Model.best_provider and IterListProvider.providers.
+    # Its values are (model, provider_candidates); entries are omitted when no
+    # provider is declared. Prefer this normalized mapping when available.
+    generated_models = getattr(models_module, "__models__", {})
+    if not isinstance(generated_models, dict):
+        generated_models = {}
+
     start_count = len(report.models)
     for model_id, model in model_map.items():
         if not model_id:
             continue
         provider_spec = getattr(model, "best_provider", None)
-        providers = _provider_names(provider_spec)
+        generated_entry = generated_models.get(model_id)
+        if isinstance(generated_entry, (tuple, list)) and len(generated_entry) >= 2:
+            providers = _provider_names(generated_entry[1])
+            mapping_source = "g4f.models.__models__"
+        else:
+            providers = _provider_names(provider_spec)
+            mapping_source = "Model.best_provider" if provider_spec is not None else None
+        providers = _ordered_unique(providers)
         model_name = str(getattr(model, "name", None) or model_id)
         report.models.append({
             "id": str(model_id),
             "name": model_name,
             "provider": getattr(model, "base_provider", None),
             "providers": providers,
+            "provider_mapping_status": "declared" if providers else "none_declared",
             "source": "installed-g4f-runtime",
             "metadata": {
                 "model_type": type(model).__name__,
                 "long_name": getattr(model, "long_name", None),
+                "provider_mapping_source": mapping_source,
                 "provider_declaration": repr(provider_spec)[:500] if provider_spec is not None else None,
             },
         })
@@ -365,7 +387,9 @@ def _deduplicate(report: DiscoveryReport) -> None:
             models[key] = item
         else:
             models[key].setdefault("providers", [])
-            models[key]["providers"] = sorted(set(models[key]["providers"] + item.get("providers", [])))
+            models[key]["providers"] = _ordered_unique(models[key]["providers"] + item.get("providers", []))
+            if models[key].get("provider_mapping_status") != "declared" and item.get("provider_mapping_status") == "declared":
+                models[key]["provider_mapping_status"] = "declared"
     report.models = sorted(models.values(), key=lambda item: item["id"].casefold())
 
     provider_index = {item["id"].casefold(): item for item in report.providers}
@@ -373,7 +397,7 @@ def _deduplicate(report: DiscoveryReport) -> None:
         for provider_name in model.get("providers", []):
             provider = provider_index.get(str(provider_name).casefold())
             if provider is not None:
-                provider["models"] = sorted(set(provider.get("models", []) + [model["id"]]))
+                provider["models"] = _ordered_unique(provider.get("models", []) + [model["id"]])
 
 
 def discover(timeout: float = 12.0, remote: bool = True, runtime: bool = True) -> DiscoveryReport:
