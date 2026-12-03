@@ -1,23 +1,44 @@
-"""Native G4F execution without the g4f.space HTTP gateway.
-
-Only provider classes declared by the installed G4F model registry are used.
-No ClientFactory, hosted base URL, gateway API key, or implicit default provider
-is configured here.
-"""
+"""Native G4F execution with an explicit no-G4F-relay provider policy."""
 from __future__ import annotations
 
 import importlib
 import time
 import uuid
 from typing import Any
+from urllib.parse import urlsplit
 
 
 class NativeProviderError(RuntimeError):
-    """The installed G4F runtime cannot resolve a model's declared providers."""
+    """The installed G4F runtime cannot resolve an allowed native provider."""
+
+
+# The Groq provider in the observed G4F runtime returned a G4F "cake credit"
+# budget error, proving that this route was using G4F-operated infrastructure.
+# Keep it blocked until G4F exposes a verified direct-upstream implementation.
+BLOCKED_RELAY_PROVIDERS = frozenset({"groq"})
+G4F_RELAY_HOSTS = frozenset({"g4f.dev", "g4f.space", "g4f-api.com"})
+
+
+def _relay_reason(name: str, provider_class: type) -> str | None:
+    """Return why a provider is rejected by the strict no-G4F-relay policy."""
+    if name.casefold() in BLOCKED_RELAY_PROVIDERS:
+        return "known G4F-relayed provider (Groq cake-credit response)"
+
+    for attribute in ("url", "api_base", "api_endpoint", "base_url"):
+        try:
+            value = getattr(provider_class, attribute, None)
+        except Exception:
+            continue
+        if not isinstance(value, str) or not value.strip():
+            continue
+        host = (urlsplit(value).hostname or "").casefold().rstrip(".")
+        if any(host == domain or host.endswith("." + domain) for domain in G4F_RELAY_HOSTS):
+            return f"{attribute} points to G4F-operated host {host}"
+    return None
 
 
 def build_provider(provider_names: list[str]) -> Any:
-    """Resolve the model's ordered provider candidates into a native G4F provider."""
+    """Resolve declared candidates, excluding known G4F-operated relay routes."""
     if not provider_names:
         raise NativeProviderError("This model has no provider mapping in the installed G4F runtime.")
 
@@ -33,20 +54,23 @@ def build_provider(provider_names: list[str]) -> Any:
             provider_class = loader.from_name(name)
             if not isinstance(provider_class, type):
                 raise TypeError(f"ProviderLoader returned {type(provider_class).__name__}, not a class")
+            relay_reason = _relay_reason(name, provider_class)
+            if relay_reason:
+                failures.append(f"{name}: blocked by no-relay policy: {relay_reason}")
+                continue
             resolved.append(provider_class)
         except Exception as exc:
             failures.append(f"{name}: {type(exc).__name__}: {exc}")
 
     if not resolved:
         detail = "; ".join(failures) or "no provider candidates could be resolved"
-        raise NativeProviderError(f"Could not resolve any native provider for this model: {detail}")
+        raise NativeProviderError(f"Could not resolve any allowed native provider for this model: {detail}")
 
     if len(resolved) == 1:
         return resolved[0]
 
     retry_provider = getattr(provider_module, "RetryProvider", None)
     if retry_provider is None:
-        # Do not silently choose a different provider API or a hosted fallback.
         raise NativeProviderError(
             "This model declares multiple provider candidates, but this G4F version "
             "does not expose RetryProvider."
@@ -121,11 +145,7 @@ def normalize_chunk(value: Any, requested_model: str, completion_id: str, create
 
 
 async def create_chat_completion(payload: dict[str, Any], model: dict[str, Any]):
-    """Execute a chat completion through explicitly selected native G4F providers.
-
-    Returns a G4F response object for non-streaming requests, or an async
-    iterator for streaming requests. The caller owns OpenAI SSE serialization.
-    """
+    """Execute through explicitly selected, policy-allowed G4F provider classes."""
     from g4f.client import AsyncClient
 
     provider = build_provider(list(model.get("providers") or []))

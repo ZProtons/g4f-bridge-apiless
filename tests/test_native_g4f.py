@@ -24,6 +24,45 @@ class NativeG4FTests(unittest.TestCase):
         with patch("src.bridge.native_g4f.importlib.import_module", return_value=module):
             self.assertIs(build_provider(["NativeAlpha"]), NativeAlpha)
 
+    def test_groq_relay_is_blocked_even_when_loader_resolves_it(self):
+        class Groq:
+            pass
+
+        loader = SimpleNamespace(from_name=lambda name: Groq)
+        module = SimpleNamespace(ProviderLoader=loader)
+        with patch("src.bridge.native_g4f.importlib.import_module", return_value=module):
+            with self.assertRaisesRegex(NativeProviderError, "Groq.*blocked by no-relay policy"):
+                build_provider(["Groq"])
+
+    def test_provider_with_g4f_hosted_endpoint_is_blocked(self):
+        class HostedProvider:
+            url = "https://api.g4f.dev/v1"
+
+        loader = SimpleNamespace(from_name=lambda name: HostedProvider)
+        module = SimpleNamespace(ProviderLoader=loader)
+        with patch("src.bridge.native_g4f.importlib.import_module", return_value=module):
+            with self.assertRaisesRegex(NativeProviderError, "g4f.dev"):
+                build_provider(["HostedProvider"])
+
+    def test_relay_candidate_is_removed_but_direct_fallback_remains(self):
+        class Groq:
+            pass
+
+        class DirectProvider:
+            url = "https://api.example-provider.com/v1"
+
+        classes = {"Groq": Groq, "DirectProvider": DirectProvider}
+        loader = SimpleNamespace(from_name=lambda name: classes[name])
+
+        class Retry:
+            def __init__(self, providers, shuffle=True):
+                self.providers = providers
+                self.shuffle = shuffle
+
+        module = SimpleNamespace(ProviderLoader=loader, RetryProvider=Retry)
+        with patch("src.bridge.native_g4f.importlib.import_module", return_value=module):
+            self.assertIs(build_provider(["Groq", "DirectProvider"]), DirectProvider)
+
     def test_multiple_candidates_preserve_order(self):
         class First:
             pass
