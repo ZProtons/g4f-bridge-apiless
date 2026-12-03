@@ -219,16 +219,19 @@ async def anthropic_messages(request: Request):
     if model_obj.get("native"):
         openai_payload = _anthropic_to_openai(payload)
         openai_payload["model"] = actual_model_id
+        openai_payload["stream"] = payload.get("stream", False)
         try:
             result = await create_chat_completion(openai_payload, model_obj)
             if payload.get("stream", False):
                 msg_id = f"msg_{uuid.uuid4().hex[:24]}"
+                completion_id = f"chatcmpl-{uuid.uuid4().hex}"
+                created = int(time.time())
 
                 async def native_anthropic_stream():
                     is_first = True
                     try:
                         async for item in result:
-                            chunk = normalize_chunk(item, requested_label, f"chatcmpl-{uuid.uuid4().hex}", int(time.time()))
+                            chunk = normalize_chunk(item, requested_label, completion_id, created)
                             events, is_first = _openai_chunk_to_anthropic_events(
                                 chunk, msg_id, requested_label, is_first
                             )
@@ -413,6 +416,7 @@ async def gemini_generate_content(request: Request, model_path: str, stream=Fals
 
     if model_obj.get("native"):
         openai_payload = _gemini_to_openai(payload, actual_model_id)
+        openai_payload["stream"] = stream
         try:
             result = await create_chat_completion(openai_payload, model_obj)
             if stream:
@@ -548,6 +552,7 @@ async def responses_create(request: Request):
     if model_obj.get("native"):
         openai_payload = _responses_to_openai(payload)
         openai_payload["model"] = actual_model_id
+        openai_payload["stream"] = payload.get("stream", False)
         try:
             result = await create_chat_completion(openai_payload, model_obj)
             if payload.get("stream", False):
