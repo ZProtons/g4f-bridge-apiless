@@ -291,8 +291,8 @@ def inspect_python_runtime(report: DiscoveryReport) -> None:
                     "resolved": True,
                     "instantiable": None,
                     "declared_working": declared_working,
-                    "auth_requirement": "required" if needs_auth is True else (
-                        "not_declared_required" if needs_auth is False else "unknown"
+                    "auth_requirement": "class_declares_auth_required" if needs_auth is True else (
+                        "class_declares_no_auth" if needs_auth is False else "unknown"
                     ),
                 },
                 "metadata": {
