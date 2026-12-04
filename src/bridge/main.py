@@ -425,7 +425,7 @@ async def responses(request: Request):
         return JSONResponse(status_code=502, content={"error": str(exc)})
 
 
-def generate_opencode_config(selected_models=None, do_test=False, top_n=None, targets=None):
+def generate_opencode_config(selected_models=None, do_test=False, top_n=None, targets=None, working_only=False):
     global MODEL_MAP, CLAUDE_MODEL_MAP, ACTIVE_MODELS
     MODEL_MAP.clear()
     CLAUDE_MODEL_MAP.clear()
@@ -461,15 +461,24 @@ def generate_opencode_config(selected_models=None, do_test=False, top_n=None, ta
         pre_test_models = select_diverse_models(all_models, top_n)
         logger.info("Selecting %d native pairs distributed across providers.", len(pre_test_models))
 
-    final_models = []
+    final_models = list(pre_test_models)
     if do_test:
         logger.info("\nRunning live tests on selected models...")
+        passed_models = []
         for m in pre_test_models:
             if test_model_live(m):
-                final_models.append(m)
-        logger.info(f"{len(final_models)} out of {len(pre_test_models)} passed testing.")
-    else:
-        final_models = pre_test_models
+                passed_models.append(m)
+        logger.info("%d out of %d selected pairs passed this live-test run.",
+                    len(passed_models), len(pre_test_models))
+        if working_only:
+            final_models = passed_models
+            logger.info("Working-only mode: retaining only pairs that passed this run.")
+        else:
+            logger.info(
+                "Keeping all %d selected pairs; live-test failures are diagnostic, "
+                "not proof of permanent unavailability. Use --working-only to filter them.",
+                len(final_models)
+            )
 
     if not final_models:
         logger.error("No valid models to save. Exiting.")
@@ -519,10 +528,14 @@ def cli_main():
                         help="List executable native Python model/provider pairs (optionally limit count)")
     parser.add_argument("--catalog", nargs='?', const=-1, default=None, type=int,
                         help="List the broad G4F metadata catalogue, including JS/core entries (optionally limit count)")
+    parser.add_argument("--all", action="store_true",
+                        help="Select every discovered native Python model/provider pair (no sampling)")
     parser.add_argument("-m", "--model", type=str, nargs="+",
                         help="Search for models matching terms (e.g. -m gpt deepseek)")
     parser.add_argument("-t", "--test", action="store_true",
-                        help="Test selected models before adding them")
+                        help="Probe selected models; failures are reported but retained by default")
+    parser.add_argument("--working-only", action="store_true",
+                        help="With --test, retain only pairs that pass this live-test run")
     parser.add_argument("-b", "--best", nargs='?', const=-1, default=None, type=int,
                         help="Select N native pairs distributed across providers; -t live-tests them")
     parser.add_argument("-s", "--setup", action="store_true",
@@ -530,6 +543,11 @@ def cli_main():
     parser.add_argument("--target", nargs="+", choices=TARGET_CHOICES, default=None,
                         help=f"Target tools (default: all installed tools). Choices: {', '.join(TARGET_CHOICES)}")
     args = parser.parse_args()
+
+    if args.working_only and not args.test:
+        parser.error("--working-only requires --test")
+    if args.all and args.best is not None:
+        parser.error("Use either --all or --best, not both")
 
     if args.keys:
         logger.info("Native G4F mode does not require a G4F gateway API key.")
@@ -587,7 +605,7 @@ def cli_main():
             return
 
     if args.model or args.best is not None or not args.setup:
-        if args.model or args.best is not None:
+        if args.model or args.best is not None or args.all:
             logger.info("Running pre-flight checks...")
             _run_preflight_checks(targets)
 
@@ -599,9 +617,15 @@ def cli_main():
         if not selected:
             logger.warning("No models selected. Exiting.")
             sys.exit(0)
-        generate_opencode_config(selected_models=selected, do_test=args.test, targets=targets)
+        generate_opencode_config(selected_models=selected, do_test=args.test, targets=targets,
+                                 working_only=args.working_only)
+    elif args.all:
+        logger.info("Selecting every discovered native model/provider pair.")
+        generate_opencode_config(top_n=None, do_test=args.test, targets=targets,
+                                 working_only=args.working_only)
     elif args.best is not None:
-        generate_opencode_config(top_n=args.best, do_test=args.test, targets=targets)
+        generate_opencode_config(top_n=args.best, do_test=args.test, targets=targets,
+                                 working_only=args.working_only)
     else:
         all_models = get_all_models()
         if not all_models:
