@@ -75,6 +75,30 @@ class NativeModelCatalogueTests(unittest.TestCase):
 
     @patch("src.bridge.models.build_provider")
     @patch("src.bridge.models.discover")
+    def test_non_chat_provider_families_are_not_exposed_to_chat_clients(self, discover, build_provider):
+        discover.return_value = SimpleNamespace(
+            models=[
+                {"id": "text-model", "source": "g4f-core-catalog", "providers": ["Pollinations"],
+                 "metadata": {}},
+                {"id": "voice-model", "source": "g4f-core-catalog", "providers": ["PollinationsAudio"],
+                 "metadata": {}},
+                {"id": "image-model", "source": "g4f-core-catalog", "providers": ["PollinationsImage"],
+                 "metadata": {}},
+                {"id": "search", "source": "g4f-core-catalog", "providers": ["BraveSearch"],
+                 "metadata": {}},
+            ],
+            providers=[
+                {"id": name, "sources": ["installed-g4f-runtime"], "resolution": {"resolved": True}}
+                for name in ("Pollinations", "PollinationsAudio", "PollinationsImage", "BraveSearch")
+            ],
+            errors=[],
+        )
+        result = models.get_all_models()
+        self.assertEqual([item["label"] for item in result], ["Pollinations:text-model"])
+        build_provider.assert_called_once_with(["Pollinations"])
+
+    @patch("src.bridge.models.build_provider")
+    @patch("src.bridge.models.discover")
     def test_remote_model_ids_are_admitted_only_for_native_runtime_providers(self, discover, build_provider):
         discover.return_value = SimpleNamespace(
             models=[{
