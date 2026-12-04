@@ -1,11 +1,6 @@
 import json, os, sys, socket, shutil, platform, logging, threading, time
 
 logger = logging.getLogger("g4f-bridge")
-request_logger = logging.getLogger("g4f-bridge.requests")
-
-CONFIG_PATH = None
-BACKENDS = {}
-
 _ACTIVE_REQUESTS = 0
 _REQUEST_LOCK = threading.Lock()
 _MAX_CONCURRENT = 50
@@ -43,8 +38,6 @@ def log_request_status():
     active = get_active_requests()
     logger.info(f"[CONCURRENT] {active}/{_MAX_CONCURRENT} requests in flight")
 
-STRIP_PARAMS_BY_BACKEND = {}  # Native G4F providers receive parameters directly.
-
 ALL_TARGETS = ["opencode", "claude-code", "codex", "cursor", "antigravity"]
 TARGET_CHOICES = ALL_TARGETS + ["all"]
 
@@ -70,17 +63,6 @@ INSTALL_COMMANDS = {
         "url": "https://antigravity.google",
     },
 }
-
-def _get_bridge_config_dir():
-    if platform.system() == "Windows":
-        base = os.environ.get("APPDATA", os.path.expanduser("~"))
-        return os.path.join(base, "g4f-bridge")
-    return os.path.join(os.path.expanduser("~"), ".g4f-bridge")
-
-def _migrate_old_config():
-    """Retained as a no-op for compatibility with older CLI entry points."""
-    return
-
 
 def _get_opencode_config_dir():
     xdg = os.environ.get("XDG_CONFIG_HOME")
