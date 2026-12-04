@@ -495,10 +495,8 @@ def cli_main():
             print(f"\nAll {len(all_models)} models from the local G4F catalogue:\n")
             models_to_show = all_models
         for i, m in enumerate(models_to_show, 1):
-            backend_tag = m.get("backend", "?")
             label = m.get("label", m.get("id", "?"))
-            display = label.split(":")[-1].split("/")[-1]
-            print(f"  {i:>3}. [{backend_tag}] {display:35s} {m.get('requests', 0):>8,} requests")
+            print(f"  {i:>3}. {label}")
         print()
         sys.exit(0)
 
@@ -537,10 +535,8 @@ def cli_main():
             sys.exit(1)
         print(f"\nAvailable models ({len(all_models)} total):\n")
         for i, m in enumerate(all_models[:30], 1):
-            backend_tag = m.get("backend", "?")
             label = m.get("label", m.get("id", "?"))
-            display = label.split(":")[-1].split("/")[-1]
-            print(f"  {i:>3}. [{backend_tag}] {display:35s} {m.get('requests', 0):>8,} requests")
+            print(f"  {i:>3}. {label}")
         if len(all_models) > 30:
             print(f"\n  ... and {len(all_models) - 30} more (use -l to list all)")
         print()
