@@ -7,6 +7,7 @@ request will succeed.
 from __future__ import annotations
 
 import importlib
+from html.parser import HTMLParser
 import json
 import logging
 import urllib.error
@@ -17,15 +18,41 @@ from typing import Any
 logger = logging.getLogger("g4f-bridge.discovery")
 
 DOCS_PAGE = "https://g4f.dev/docs/providers-and-models.html"
-LIVE_PROVIDER_REGISTRY = "https://g4f.dev/dist/js/providers.json"
-CUSTOM_REGISTRIES = (
-    "https://g4f.space/custom/api/servers",
-    "https://g4f.space/custom/api/servers/public",
-)
-CORE_REGISTRIES = (
-    "https://g4f.space/backend-api/v2/providers",
-    "https://g4f.space/backend-api/v2/models",
-)
+
+
+class _DocsIndexParser(HTMLParser):
+    """Extract documentation metadata without treating JS/API entries as runtime providers."""
+
+    def __init__(self):
+        super().__init__()
+        self.title = ""
+        self.headings: list[str] = []
+        self._in_title = False
+        self._heading = False
+        self._heading_parts: list[str] = []
+
+    def handle_starttag(self, tag, attrs):
+        if tag == "title":
+            self._in_title = True
+        if tag in {"h1", "h2", "h3"}:
+            self._heading = True
+            self._heading_parts = []
+
+    def handle_endtag(self, tag):
+        if tag == "title":
+            self._in_title = False
+        if tag in {"h1", "h2", "h3"} and self._heading:
+            heading = " ".join("".join(self._heading_parts).split())
+            if heading:
+                self.headings.append(heading)
+            self._heading = False
+            self._heading_parts = []
+
+    def handle_data(self, data):
+        if self._in_title:
+            self.title += data
+        if self._heading:
+            self._heading_parts.append(data)
 
 
 @dataclass
@@ -140,32 +167,37 @@ def _fetch_source(report: DiscoveryReport, url: str, timeout: float) -> Any | No
 
 
 def discover_remote(report: DiscoveryReport, timeout: float = 12.0) -> None:
-    payload = _fetch_source(report, LIVE_PROVIDER_REGISTRY, timeout)
-    if payload is not None:
-        for item in _records(payload):
-            normalized = _provider_record(item, LIVE_PROVIDER_REGISTRY)
-            if normalized:
-                report.providers.append(normalized)
+    """Read public docs as a reference, never consume hosted G4F API catalogues.
 
-    for url in CUSTOM_REGISTRIES:
-        payload = _fetch_source(report, url, timeout)
-        if payload is not None:
-            for item in _records(payload):
-                normalized = _provider_record(item, url)
-                if normalized:
-                    report.providers.append(normalized)
-
-    provider_url, model_url = CORE_REGISTRIES
-    payload = _fetch_source(report, provider_url, timeout)
-    if payload is not None:
-        for item in _records(payload):
-            normalized = _provider_record(item, provider_url)
-            if normalized:
-                report.providers.append(normalized)
-
-    payload = _fetch_source(report, model_url, timeout)
-    if payload is not None:
-        report.models.extend(_model_records(payload, model_url))
+    The docs describe both native Python providers and hosted/JavaScript
+    integrations. Only the installed Python runtime is authoritative for
+    executable API-less provider/model pairs.
+    """
+    request = urllib.request.Request(
+        DOCS_PAGE,
+        headers={"User-Agent": "g4f-bridge-apiless/0.2 (documentation reference)"},
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            html = response.read().decode("utf-8", errors="replace")
+        parser = _DocsIndexParser()
+        parser.feed(html)
+        report.sources.append({
+            "url": DOCS_PAGE,
+            "status": "ok",
+            "kind": "documentation-reference",
+            "title": " ".join(parser.title.split()),
+            "headings": parser.headings,
+            "note": "Documentation only; executable providers are enumerated from the installed g4f Python package.",
+        })
+    except Exception as exc:
+        report.sources.append({
+            "url": DOCS_PAGE,
+            "status": "error",
+            "kind": "documentation-reference",
+            "error": str(exc),
+        })
+        report.errors.append({"source": DOCS_PAGE, "error": str(exc)})
 
 
 def _provider_names(provider_spec: Any) -> list[str]:
