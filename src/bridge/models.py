@@ -115,7 +115,7 @@ def get_all_models() -> list[dict[str, Any]]:
     own runtime registry is authoritative; each provider mapping is resolved
     independently so one unavailable provider cannot hide working alternatives.
     """
-    report = discover(remote=True, runtime=True)
+    report = discover(remote=False, runtime=True)
     models: list[dict[str, Any]] = []
     seen: set[tuple[str, str]] = set()
 
