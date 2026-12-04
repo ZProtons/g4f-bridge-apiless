@@ -44,6 +44,18 @@ class NativeG4FTests(unittest.TestCase):
             with self.assertRaisesRegex(NativeProviderError, "needs_auth=True"):
                 build_provider(["AuthProvider"])
 
+    def test_agent_orchestrator_is_not_exposed_as_a_model_provider(self):
+        AgentTools = type(
+            "AgentTools",
+            (),
+            {"__module__": "g4f.Provider.AgentTools"},
+        )
+        loader = SimpleNamespace(from_name=lambda name: AgentTools)
+        module = SimpleNamespace(ProviderLoader=loader)
+        with patch("src.bridge.native_g4f.importlib.import_module", return_value=module):
+            with self.assertRaisesRegex(NativeProviderError, "tool orchestrator"):
+                build_provider(["AgentTools"])
+
     def test_provider_in_needs_auth_package_is_rejected(self):
         AuthProvider = type("AuthProvider", (), {"__module__": "g4f.Provider.needs_auth.Example"})
         loader = SimpleNamespace(from_name=lambda name: AuthProvider)
