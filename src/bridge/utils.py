@@ -43,7 +43,9 @@ def log_request_status():
     active = get_active_requests()
     logger.info(f"[CONCURRENT] {active}/{_MAX_CONCURRENT} requests in flight")
 
-STRIP_PARAMS_BY_BACKEND = {}  # Native G4F providers receive parameters directly.\n\nALL_TARGETS = ["opencode", "claude-code", "codex", "cursor", "antigravity"]
+STRIP_PARAMS_BY_BACKEND = {}  # Native G4F providers receive parameters directly.
+
+ALL_TARGETS = ["opencode", "claude-code", "codex", "cursor", "antigravity"]
 TARGET_CHOICES = ALL_TARGETS + ["all"]
 
 INSTALL_COMMANDS = {
