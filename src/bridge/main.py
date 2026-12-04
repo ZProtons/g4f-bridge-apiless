@@ -372,6 +372,59 @@ async def chat_completions(request: Request):
             "error": "Only native, API-less G4F provider/model pairs are supported by this bridge."
         })
 
+@app.post("/v1/responses")
+async def responses(request: Request):
+    try:
+        payload = await request.json()
+    except Exception:
+        return JSONResponse(status_code=400, content={"error": {"message": "Invalid JSON body", "type": "invalid_request_error"}})
+
+    requested_label = payload.get("model", "")
+    model_obj = _resolve_model(requested_label)
+    if model_obj is None:
+        return JSONResponse(status_code=400, content={
+            "error": {"message": f"Model '{requested_label}' not recognized.", "type": "invalid_request_error"}
+        })
+    if not model_obj.get("native"):
+        return JSONResponse(status_code=501, content={
+            "error": "Only native, API-less G4F provider/model pairs are supported by this bridge."
+        })
+
+    openai_payload = _responses_to_openai(payload)
+    openai_payload["model"] = model_obj["id"]
+    try:
+        result = await create_chat_completion(openai_payload, model_obj)
+        if payload.get("stream", False):
+            response_id = f"resp_{uuid.uuid4().hex[:24]}"
+            completion_id = f"chatcmpl-{uuid.uuid4().hex}"
+            created = int(time.time())
+
+            async def native_responses_stream():
+                state = {"started": False, "item_added": False}
+                try:
+                    async for item in result:
+                        chunk = normalize_chunk(item, requested_label, completion_id, created)
+                        events = _openai_chunk_to_responses_events(chunk, response_id, state)
+                        for event in events:
+                            yield f"event: {event['type']}\\ndata: {json.dumps(event)}\\n\\n".encode("utf-8")
+                    yield b"data: [DONE]\\n\\n"
+                except Exception as exc:
+                    logger.exception("Native G4F Responses stream failed")
+                    error = {"type": "error", "error": {"type": "api_error", "message": str(exc)}}
+                    yield f"event: error\\ndata: {json.dumps(error)}\\n\\n".encode("utf-8")
+
+            return StreamingResponse(native_responses_stream(), media_type="text/event-stream")
+
+        response = normalize_completion(result, requested_label)
+        return JSONResponse(content=_openai_to_responses_response(response))
+    except NativeProviderError as exc:
+        logger.warning("Native G4F provider resolution failed: %s", exc)
+        return JSONResponse(status_code=503, content={"error": str(exc)})
+    except Exception as exc:
+        logger.exception("Native G4F Responses completion failed")
+        return JSONResponse(status_code=502, content={"error": str(exc)})
+
+
 def generate_opencode_config(selected_models=None, do_test=False, top_n=None, targets=None):
     global MODEL_MAP, CLAUDE_MODEL_MAP, ACTIVE_MODELS
     MODEL_MAP.clear()
