@@ -120,7 +120,7 @@ async def list_models(request: Request):
                 "owned_by": m.get("backend", "bridge"),
                 "type": "model",
                 "created_at": now_iso,
-                "capabilities": {"image_input": {"supported": False}},
+                "capabilities": {"image_input": {"supported": bool(m.get("vision", False))}},
             })
     all_entries = models + claude_entries
     return {"object": "list", "data": all_entries}
