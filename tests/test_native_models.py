@@ -26,13 +26,17 @@ class NativeModelCatalogTests(unittest.TestCase):
                     "metadata": {"model_type": "Model"},
                 },
             ],
+            providers=[
+                {"id": "Preferred", "sources": ["installed-g4f-runtime"], "resolution": {"resolved": True}},
+                {"id": "Fallback", "sources": ["installed-g4f-runtime"], "resolution": {"resolved": True}},
+            ],
             errors=[],
         )
         with patch("src.bridge.models.discover", return_value=report) as discover, \
              patch("src.bridge.models.build_provider") as build_provider:
             models = get_all_models()
 
-        discover.assert_called_once_with(remote=False, runtime=True)
+        discover.assert_called_once_with(remote=True, runtime=True)
         self.assertEqual(
             [item["label"] for item in models],
             ["Fallback:model-a", "Preferred:model-a"],
@@ -49,6 +53,10 @@ class NativeModelCatalogTests(unittest.TestCase):
                 "providers": ["UnavailableProvider", "AvailableProvider"],
                 "metadata": {"model_type": "Model"},
             }],
+            providers=[
+                {"id": "UnavailableProvider", "sources": ["installed-g4f-runtime"], "resolution": {"resolved": True}},
+                {"id": "AvailableProvider", "sources": ["installed-g4f-runtime"], "resolution": {"resolved": True}},
+            ],
             errors=[],
         )
 
