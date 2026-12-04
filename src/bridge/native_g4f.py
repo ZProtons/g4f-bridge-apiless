@@ -24,6 +24,14 @@ def _provider_rejection_reason(name: str, provider_class: type) -> str | None:
     if name.casefold() in BLOCKED_RELAY_PROVIDERS:
         return "known G4F-relayed provider (Groq cake-credit response)"
 
+    # AgentTools is a tool-orchestration provider that internally chooses an
+    # arbitrary model/provider. It is not a concrete upstream model endpoint,
+    # so exposing its synthetic "agent-tools" model as a provider/model pair
+    # would bypass this bridge's explicit provider selection and no-relay policy.
+    module_name = str(getattr(provider_class, "__module__", "")).casefold()
+    if module_name.endswith(".agenttools"):
+        return "G4F agent/tool orchestrator, not a concrete upstream model provider"
+
     # G4F's needs_auth provider package and needs_auth=True metadata are
     # explicit declarations that the provider cannot run with api_key=None.
     module_name = str(getattr(provider_class, "__module__", "")).casefold()
