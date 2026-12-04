@@ -406,12 +406,12 @@ async def responses(request: Request):
                         chunk = normalize_chunk(item, requested_label, completion_id, created)
                         events = _openai_chunk_to_responses_events(chunk, response_id, state)
                         for event in events:
-                            yield f"event: {event['type']}\\ndata: {json.dumps(event)}\\n\\n".encode("utf-8")
-                    yield b"data: [DONE]\\n\\n"
+                            yield f"event: {event['type']}\ndata: {json.dumps(event)}\n\n".encode("utf-8")
+                    yield b"data: [DONE]\n\n"
                 except Exception as exc:
                     logger.exception("Native G4F Responses stream failed")
                     error = {"type": "error", "error": {"type": "api_error", "message": str(exc)}}
-                    yield f"event: error\\ndata: {json.dumps(error)}\\n\\n".encode("utf-8")
+                    yield f"event: error\ndata: {json.dumps(error)}\n\n".encode("utf-8")
 
             return StreamingResponse(native_responses_stream(), media_type="text/event-stream")
 
