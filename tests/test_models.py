@@ -25,7 +25,7 @@ class NativeModelCatalogueTests(unittest.TestCase):
         self.assertEqual([item["providers"] for item in result], [["ProviderA"], ["ProviderB"]])
         self.assertTrue(all(item["native"] for item in result))
         self.assertEqual(build_provider.call_count, 2)
-        discover.assert_called_once_with(remote=True, runtime=True)
+        discover.assert_called_once_with(remote=False, runtime=True)
 
     @patch("src.bridge.models.build_provider")
     @patch("src.bridge.models.discover")
