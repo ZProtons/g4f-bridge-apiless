@@ -67,6 +67,7 @@ class NativeModelCatalogueTests(unittest.TestCase):
                 "providers": ["ProviderA"],
                 "metadata": {"model_type": "ImageModel"},
             }],
+            providers=[],
             errors=[],
         )
         self.assertEqual(models.get_all_models(), [])
