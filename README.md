@@ -60,8 +60,14 @@ g4f-bridge-apiless --model gemini
 # Select 20 native pairs distributed across providers
 g4f-bridge-apiless --best 20
 
-# Probe selected pairs before saving them
-g4f-bridge-apiless --best 20 --test
+# Select every discovered native Python model/provider pair
+g4f-bridge-apiless --all
+
+# Probe all selected pairs; failures are reported but retained by default
+g4f-bridge-apiless --all --test
+
+# Explicitly filter to pairs that passed this live-test run
+g4f-bridge-apiless --all --test --working-only
 
 # Select tools explicitly
 g4f-bridge-apiless --best 20 --target opencode claude-code
@@ -70,7 +76,9 @@ g4f-bridge-apiless --best 20 --target opencode claude-code
 g4f-bridge-apiless --best --target all
 ```
 
-`--catalog` reports both `NATIVE` candidates and `CATALOG`-only entries. A catalogue entry may be JavaScript-only, hosted, browser-only, authenticated, or otherwise unavailable to the native Python runtime; it is not a promise that the model can be called without credentials. `--list` and `--best` remain restricted to native Python candidates. `--best N` samples across providers rather than taking the first alphabetic entries.
+`--catalog` reports both `NATIVE` candidates and `CATALOG`-only entries. A catalogue entry may be JavaScript-only, hosted, browser-only, authenticated, or otherwise unavailable to the native Python runtime; it is not a promise that the model can be called without credentials. `--list`, `--best`, and `--all` operate on native Python candidates. `--best N` samples across providers rather than taking the first alphabetic entries; `--all` skips sampling and loads the full native candidate inventory.
+
+Live probing is diagnostic, not a permanent availability verdict. Providers can fail temporarily due to quotas, CAPTCHA, browser sessions, network conditions, or upstream outages. Therefore `--test` reports results but **keeps all selected pairs by default**. Add `--working-only` only when you explicitly want to discard pairs that failed that particular test run. Search, audio, image, and video provider families remain visible in `--catalog` but are excluded from the text-chat model list used by coding clients.
 
 The original `g4f-bridge` command is also installed as a compatibility alias.
 
