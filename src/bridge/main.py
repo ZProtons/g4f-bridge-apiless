@@ -258,6 +258,11 @@ async def anthropic_messages(request: Request):
                 "type": "error", "error": {"type": "api_error", "message": str(exc)}
             })
 
+    if not model_obj.get("native"):
+        return JSONResponse(status_code=501, content={
+            "error": "Only native, API-less G4F provider/model pairs are supported by this bridge."
+        })
+
     backend_url = BACKENDS[backend]["url"]
     backend_key = BACKENDS[backend]["key"]
 
@@ -447,6 +452,11 @@ async def gemini_generate_content(request: Request, model_path: str, stream=Fals
             logger.exception("Native G4F Gemini completion failed")
             return JSONResponse(status_code=502, content={"error": {"code": 502, "message": str(exc), "status": "UPSTREAM_ERROR"}})
 
+    if not model_obj.get("native"):
+        return JSONResponse(status_code=501, content={
+            "error": "Only native, API-less G4F provider/model pairs are supported by this bridge."
+        })
+
     backend_url = BACKENDS[backend]["url"]
     backend_key = BACKENDS[backend]["key"]
 
@@ -582,6 +592,11 @@ async def responses_create(request: Request):
         except Exception as exc:
             logger.exception("Native G4F Responses completion failed")
             return JSONResponse(status_code=502, content={"error": str(exc)})
+
+    if not model_obj.get("native"):
+        return JSONResponse(status_code=501, content={
+            "error": "Only native, API-less G4F provider/model pairs are supported by this bridge."
+        })
 
     backend_url = BACKENDS[backend]["url"]
     backend_key = BACKENDS[backend]["key"]
@@ -847,6 +862,11 @@ async def chat_completions(request: Request):
             logger.exception("Native G4F completion failed")
             return JSONResponse(status_code=502, content={"error": str(exc)})
 
+    if not model_obj.get("native"):
+        return JSONResponse(status_code=501, content={
+            "error": "Only native, API-less G4F provider/model pairs are supported by this bridge."
+        })
+
     backend_url = BACKENDS[backend]["url"]
     backend_key = BACKENDS[backend]["key"]
 
@@ -1067,20 +1087,14 @@ def generate_opencode_config(selected_models=None, do_test=False, top_n=None, ta
         if claude_name not in seen_short and claude_name != label:
             seen_short.add(claude_name)
             CLAUDE_MODEL_MAP[claude_name] = m
-    if top_n is not None:
-        if top_n == -1:
-            g4f_top = [m for m in all_models if m["backend"] == "G4F"][:15]
-            eaon_top = [m for m in all_models if m["backend"] == "EAON" and m.get("tier") == "plus"]
-            pa_models = [m for m in all_models if m["backend"] == "PA"]
-            logger.info(f"Selecting Top 15 G4F models, {len(eaon_top)} EAON plus-tier, and {len(pa_models)} PA models.")
-        else:
-            g4f_top = [m for m in all_models if m["backend"] == "G4F"][:top_n]
-            eaon_top = [m for m in all_models if m["backend"] == "EAON" and m.get("tier") == "plus"][:top_n]
-            pa_models = [m for m in all_models if m["backend"] == "PA"][:top_n]
-            logger.info(f"Selecting Top {top_n} G4F, {top_n} EAON plus-tier, and {top_n} PA models.")
-        pre_test_models = g4f_top + eaon_top + pa_models
-    else:
+    if top_n is None:
         pre_test_models = all_models
+    elif top_n == -1:
+        pre_test_models = all_models[:15]
+        logger.info("Selecting the first 15 discovered native G4F model/provider pairs.")
+    else:
+        pre_test_models = all_models[:top_n]
+        logger.info("Selecting the first %d discovered native G4F model/provider pairs.", top_n)
 
     final_models = []
     if do_test:
@@ -1131,11 +1145,11 @@ def cli_main():
     setup_logging()
 
     parser = argparse.ArgumentParser(
-        description="G4F Bridge - OpenAI-compatible bridge using native G4F providers",
+        description="G4F Bridge API-less - local bridge using native G4F Python providers",
         formatter_class=argparse.RawTextHelpFormatter
     )
     parser.add_argument("--keys", action="store_true",
-                        help="Deprecated: native G4F mode does not require a gateway API key")
+                        help="Deprecated compatibility flag; no G4F gateway key is used")
     parser.add_argument("-l", "--list", nargs='?', const=-1, default=None, type=int,
                         help="List models available in the installed G4F runtime. Optionally limit count (e.g. -l 10)")
     parser.add_argument("-m", "--model", type=str, nargs="+",
@@ -1154,7 +1168,7 @@ def cli_main():
         logger.info("Native G4F mode does not require a G4F gateway API key.")
         return
 
-    logger.info("Using native G4F providers; no G4F gateway API key is configured.")
+    logger.info("Using native G4F Python providers; no G4F gateway API or g4f.space relay is used.")
 
     if args.list is not None:
         all_models = get_all_models()
