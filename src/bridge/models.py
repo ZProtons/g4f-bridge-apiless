@@ -137,7 +137,7 @@ def test_model_live(model_obj: dict[str, Any]) -> bool:
     if passed:
         logger.info("  PASS %s returned a non-empty completion", label)
     else:
-        logger.warning("  FAIL %s returned no usable completion", label)
+        logger.warning("  Probe returned no usable completion for %s", label)
     return passed
 
 
