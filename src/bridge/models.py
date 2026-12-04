@@ -69,6 +69,7 @@ def get_all_models() -> list[dict[str, Any]]:
                 "backend": "G4F",
                 "providers": [provider_name],
                 "native": True,
+                "vision": model_type == "VisionModel",
                 "provider": provider_name,
                 "source": "installed-g4f-runtime",
             })
