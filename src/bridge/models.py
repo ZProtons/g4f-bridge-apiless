@@ -25,6 +25,89 @@ def _resolve_model(requested_label: str):
     return MODEL_MAP.get(requested_label) or CLAUDE_MODEL_MAP.get(requested_label)
 
 
+def get_catalog_models() -> list[dict[str, Any]]:
+    """Return the broad G4F catalogue with explicit execution classification."""
+    report = discover(remote=True, runtime=True)
+    provider_index = {
+        str(item.get("id", "")).casefold(): item for item in report.providers
+    }
+    resolved_cache: dict[str, tuple[bool, str | None]] = {}
+    output: list[dict[str, Any]] = []
+    seen: set[tuple[str, str]] = set()
+    for entry in report.models:
+        model_id = str(entry.get("id") or "").strip()
+        if not model_id or model_id.casefold() == "auto":
+            continue
+        provider_names = entry.get("providers") or (
+            [entry.get("provider")] if entry.get("provider") else []
+        )
+        for provider_name in provider_names:
+            provider_name = str(provider_name).strip()
+            if not provider_name:
+                continue
+            key = (model_id.casefold(), provider_name.casefold())
+            if key in seen:
+                continue
+            seen.add(key)
+            provider_key = provider_name.casefold()
+            if provider_key not in resolved_cache:
+                try:
+                    build_provider([provider_name])
+                    resolved_cache[provider_key] = (True, None)
+                except NativeProviderError as exc:
+                    resolved_cache[provider_key] = (False, str(exc))
+            native, reason = resolved_cache[provider_key]
+            provider_meta = provider_index.get(provider_key, {})
+            runtime_native = (
+                provider_meta.get("resolution", {}).get("resolved") is True
+                and "installed-g4f-runtime" in provider_meta.get("sources", [])
+            )
+            output.append({
+                "id": model_id,
+                "name": str(entry.get("name") or model_id),
+                "provider": provider_name,
+                "label": provider_name + ":" + model_id,
+                "source": entry.get("source", "unknown"),
+                "native_python": bool(native and runtime_native),
+                "execution_status": (
+                    "native-candidate" if native and runtime_native
+                    else "catalog-only"
+                ),
+                "execution_note": (
+                    None if native and runtime_native
+                    else reason or "Not resolved as an installed native Python provider."
+                ),
+                "metadata": entry.get("metadata") or {},
+            })
+    output.sort(key=lambda row: (
+        row["execution_status"] != "native-candidate",
+        row["provider"].casefold(),
+        row["id"].casefold(),
+    ))
+    return output
+
+
+def select_diverse_models(models: list[dict[str, Any]], limit: int) -> list[dict[str, Any]]:
+    """Round-robin provider groups so one alphabetic provider cannot dominate."""
+    if limit < 0:
+        limit = 15
+    groups: dict[str, list[dict[str, Any]]] = {}
+    for model in models:
+        groups.setdefault(str(model.get("provider", "")).casefold(), []).append(model)
+    selected: list[dict[str, Any]] = []
+    while len(selected) < limit:
+        added = False
+        for key in list(groups):
+            if groups[key] and len(selected) < limit:
+                selected.append(groups[key].pop(0))
+                added = True
+            if not groups[key]:
+                del groups[key]
+        if not added:
+            break
+    return selected
+
+
 def get_all_models() -> list[dict[str, Any]]:
     """Enumerate executable model/provider pairs from the installed G4F runtime.
 
