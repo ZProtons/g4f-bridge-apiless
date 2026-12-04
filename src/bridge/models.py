@@ -109,32 +109,59 @@ def select_diverse_models(models: list[dict[str, Any]], limit: int) -> list[dict
 
 
 def get_all_models() -> list[dict[str, Any]]:
-    """Enumerate executable model/provider pairs from the installed G4F runtime.
+    """Build native candidates from runtime models plus public model metadata.
 
-    Provider names and model IDs are never maintained in this project. G4F's
-    own runtime registry is authoritative; each provider mapping is resolved
-    independently so one unavailable provider cannot hide working alternatives.
+    Remote catalogue entries are admitted only when their provider resolves to
+    an installed native Python provider. Remote metadata never supplies an
+    inference endpoint or overrides provider authentication/relay checks.
     """
-    report = discover(remote=False, runtime=True)
+    report = discover(remote=True, runtime=True)
+    provider_index = {
+        str(item.get("id", "")).casefold(): item for item in report.providers
+    }
     models: list[dict[str, Any]] = []
     seen: set[tuple[str, str]] = set()
+    non_chat_markers = (
+        "image", "flux", "video", "audio", "tts", "whisper",
+        "embed", "transcription", "speech",
+    )
 
     for entry in report.models:
         model_id = str(entry.get("id") or "").strip()
         if not model_id or model_id.casefold() == "auto":
             continue
 
-        model_type = (entry.get("metadata") or {}).get("model_type", "Model")
-        if model_type not in {"Model", "VisionModel"}:
+        metadata = entry.get("metadata") or {}
+        model_type = str(metadata.get("model_type") or metadata.get("type") or "").casefold()
+        is_runtime_model = entry.get("source") == "installed-g4f-runtime"
+        if is_runtime_model and model_type not in {"model", "visionmodel"}:
             continue
+        if not is_runtime_model:
+            if model_type and model_type not in {
+                "chat", "text", "text-generation", "chat.completions", "vision",
+            }:
+                continue
+            if not model_type and any(marker in model_id.casefold() for marker in non_chat_markers):
+                continue
 
-        for provider_name in entry.get("providers") or []:
+        provider_names = entry.get("providers") or (
+            [entry.get("provider")] if entry.get("provider") else []
+        )
+        for provider_name in provider_names:
             provider_name = str(provider_name).strip()
             key = (model_id.casefold(), provider_name.casefold())
             if not provider_name or key in seen:
                 continue
-            seen.add(key)
 
+            provider_meta = provider_index.get(provider_name.casefold(), {})
+            runtime_provider = (
+                provider_meta.get("resolution", {}).get("resolved") is True
+                and "installed-g4f-runtime" in provider_meta.get("sources", [])
+            )
+            if not runtime_provider:
+                continue
+
+            seen.add(key)
             try:
                 build_provider([provider_name])
             except NativeProviderError as exc:
@@ -152,19 +179,19 @@ def get_all_models() -> list[dict[str, Any]]:
                 "backend": "G4F",
                 "providers": [provider_name],
                 "native": True,
-                "vision": model_type == "VisionModel",
+                "vision": model_type == "visionmodel" or bool(metadata.get("vision")),
                 "provider": provider_name,
-                "source": "installed-g4f-runtime",
+                "source": entry.get("source", "unknown"),
             })
 
     models.sort(key=lambda item: (item["provider"].casefold(), item["id"].casefold()))
     logger.info(
-        "Discovered %d loadable native G4F model/provider pairs from %d runtime models",
+        "Discovered %d native G4F model/provider pairs from %d total catalogue models",
         len(models),
         len(report.models),
     )
     for issue in report.errors:
-        logger.debug("G4F runtime discovery issue at %s: %s", issue.get("source"), issue.get("error"))
+        logger.debug("G4F discovery issue at %s: %s", issue.get("source"), issue.get("error"))
     return models
 
 
