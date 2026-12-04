@@ -95,6 +95,21 @@ class NativeModelCatalogueTests(unittest.TestCase):
         self.assertEqual([item["label"] for item in result], ["Pollinations:deepseek-v4"])
         self.assertEqual(result[0]["source"], "g4f-core-catalog")
 
+    @patch("src.bridge.models.build_provider")
+    @patch("src.bridge.models.discover")
+    def test_provider_resolution_is_cached_across_model_ids(self, discover, build_provider):
+        discover.return_value = SimpleNamespace(
+            models=[
+                {"id": "model-one", "source": "installed-g4f-runtime", "providers": ["ProviderA"], "metadata": {"model_type": "Model"}},
+                {"id": "model-two", "source": "installed-g4f-runtime", "providers": ["ProviderA"], "metadata": {"model_type": "Model"}},
+            ],
+            providers=[{"id": "ProviderA", "sources": ["installed-g4f-runtime"], "resolution": {"resolved": True}}],
+            errors=[],
+        )
+        result = models.get_all_models()
+        self.assertEqual(len(result), 2)
+        build_provider.assert_called_once_with(["ProviderA"])
+
     def test_best_selection_round_robins_across_providers(self):
         pairs = [
             {"provider": "A", "id": "a1"},
