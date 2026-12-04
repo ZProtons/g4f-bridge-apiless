@@ -62,6 +62,38 @@ class NativeModelCatalogueTests(unittest.TestCase):
         self.assertEqual(models.get_all_models(), [])
         build_provider.assert_not_called()
 
+    def test_best_selection_round_robins_across_providers(self):
+        pairs = [
+            {"provider": "A", "id": "a1"},
+            {"provider": "A", "id": "a2"},
+            {"provider": "A", "id": "a3"},
+            {"provider": "B", "id": "b1"},
+            {"provider": "C", "id": "c1"},
+        ]
+        selected = models.select_diverse_models(pairs, 3)
+        self.assertEqual([item["provider"] for item in selected], ["A", "B", "C"])
+
+    @patch("src.bridge.models.build_provider")
+    @patch("src.bridge.models.discover")
+    def test_catalog_distinguishes_native_candidates_from_remote_only(self, discover, build_provider):
+        discover.return_value = SimpleNamespace(
+            models=[
+                {"id": "native-model", "providers": ["Native"], "source": "installed-g4f-runtime"},
+                {"id": "remote-model", "providers": ["BrowserOnly"], "source": "g4f-js-provider-catalog"},
+            ],
+            providers=[
+                {"id": "Native", "sources": ["installed-g4f-runtime"], "resolution": {"resolved": True}},
+                {"id": "BrowserOnly", "sources": ["g4f-js-provider-catalog"], "resolution": {"resolved": None}},
+            ],
+            errors=[],
+        )
+        result = models.get_catalog_models()
+        self.assertEqual(len(result), 2)
+        native = next(item for item in result if item["id"] == "native-model")
+        remote = next(item for item in result if item["id"] == "remote-model")
+        self.assertEqual(native["execution_status"], "native-candidate")
+        self.assertEqual(remote["execution_status"], "catalog-only")
+
     @patch("src.bridge.models.create_chat_completion")
     def test_live_probe_requires_nonempty_completion(self, create_completion):
         async def fake_completion(payload, model_obj):
