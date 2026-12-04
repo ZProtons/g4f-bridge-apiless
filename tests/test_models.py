@@ -12,6 +12,7 @@ class NativeModelCatalogueTests(unittest.TestCase):
         discover.return_value = SimpleNamespace(
             models=[{
                 "id": "sample-model",
+                "source": "installed-g4f-runtime",
                 "providers": ["ProviderB", "ProviderA", "ProviderB"],
                 "metadata": {"model_type": "Model"},
             }],
@@ -37,6 +38,7 @@ class NativeModelCatalogueTests(unittest.TestCase):
         discover.return_value = SimpleNamespace(
             models=[{
                 "id": "sample-model",
+                "source": "installed-g4f-runtime",
                 "providers": ["Broken", "Working"],
                 "metadata": {"model_type": "Model"},
             }],
