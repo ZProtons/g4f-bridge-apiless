@@ -37,7 +37,7 @@ python -m pip install -e .
 g4f-bridge-apiless
 ```
 
-Python 3.10+ is required. G4F is installed as a Python dependency. On first run, the bridge discovers the installed runtime catalogue and generates configuration for detected tools.
+Python 3.10+ is required. G4F is installed as a Python dependency. On first run, the bridge discovers public model metadata, intersects it with installed native Python providers, and generates configuration for detected tools.
 
 ## CLI
 
@@ -82,7 +82,7 @@ The bridge reads the public catalogue sources referenced by the documentation:
 - G4F Core Providers/Models metadata endpoints — provider-to-model inventory.
 - `https://g4f.dev/docs/providers-and-models.html` — documentation reference.
 
-These remote records are **catalogue-only**. They are not assumed to be executable by this Python bridge. The executable API-less catalogue comes from the installed Python runtime:
+The JavaScript manifest and unmatched remote entries are **catalogue-only**. Core model IDs are admitted to native execution only when their provider also resolves as an installed Python provider and passes the bridge's auth/relay restrictions. Provider eligibility is always derived from the installed Python runtime:
 
 - `g4f.Provider.ProviderLoader` enumerates provider classes.
 - `g4f.models.ModelRegistry` enumerates model definitions.
