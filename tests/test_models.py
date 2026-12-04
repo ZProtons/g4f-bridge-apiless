@@ -15,6 +15,10 @@ class NativeModelCatalogueTests(unittest.TestCase):
                 "providers": ["ProviderB", "ProviderA", "ProviderB"],
                 "metadata": {"model_type": "Model"},
             }],
+            providers=[
+                {"id": "ProviderA", "sources": ["installed-g4f-runtime"], "resolution": {"resolved": True}},
+                {"id": "ProviderB", "sources": ["installed-g4f-runtime"], "resolution": {"resolved": True}},
+            ],
             errors=[],
         )
         result = models.get_all_models()
@@ -25,7 +29,7 @@ class NativeModelCatalogueTests(unittest.TestCase):
         self.assertEqual([item["providers"] for item in result], [["ProviderA"], ["ProviderB"]])
         self.assertTrue(all(item["native"] for item in result))
         self.assertEqual(build_provider.call_count, 2)
-        discover.assert_called_once_with(remote=False, runtime=True)
+        discover.assert_called_once_with(remote=True, runtime=True)
 
     @patch("src.bridge.models.build_provider")
     @patch("src.bridge.models.discover")
@@ -36,6 +40,10 @@ class NativeModelCatalogueTests(unittest.TestCase):
                 "providers": ["Broken", "Working"],
                 "metadata": {"model_type": "Model"},
             }],
+            providers=[
+                {"id": "Broken", "sources": ["installed-g4f-runtime"], "resolution": {"resolved": True}},
+                {"id": "Working", "sources": ["installed-g4f-runtime"], "resolution": {"resolved": True}},
+            ],
             errors=[],
         )
 
@@ -61,6 +69,28 @@ class NativeModelCatalogueTests(unittest.TestCase):
         )
         self.assertEqual(models.get_all_models(), [])
         build_provider.assert_not_called()
+
+    @patch("src.bridge.models.build_provider")
+    @patch("src.bridge.models.discover")
+    def test_remote_model_ids_are_admitted_only_for_native_runtime_providers(self, discover, build_provider):
+        discover.return_value = SimpleNamespace(
+            models=[{
+                "id": "deepseek-v4",
+                "provider": "Pollinations",
+                "providers": ["Pollinations"],
+                "source": "g4f-core-catalog",
+                "metadata": {"catalog_only": True},
+            }],
+            providers=[{
+                "id": "Pollinations",
+                "sources": ["installed-g4f-runtime", "g4f-core-catalog"],
+                "resolution": {"resolved": True},
+            }],
+            errors=[],
+        )
+        result = models.get_all_models()
+        self.assertEqual([item["label"] for item in result], ["Pollinations:deepseek-v4"])
+        self.assertEqual(result[0]["source"], "g4f-core-catalog")
 
     def test_best_selection_round_robins_across_providers(self):
         pairs = [
