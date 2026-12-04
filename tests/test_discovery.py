@@ -8,6 +8,8 @@ from src.bridge.discovery.registry import (
     _ordered_unique,
     _deduplicate,
     _model_records,
+    _js_provider_records,
+    _core_catalog_models,
     _provider_names,
     _provider_record,
     _records,
@@ -22,6 +24,30 @@ class DiscoveryNormalizationTests(unittest.TestCase):
     def test_mapping_registry(self):
         rows = _records({"Alpha": {"baseUrl": "https://example.test"}, "Beta": {"models": ["m1"]}})
         self.assertEqual({row["name"] for row in rows}, {"Alpha", "Beta"})
+
+    def test_js_manifest_is_catalogued_without_claiming_native_execution(self):
+        rows = _js_provider_records({
+            "providers": {
+                "default": {"backupUrl": "https://g4f.space/v1"},
+                "pollinations": {"provider": "Pollinations", "workerUrl": "https://worker.example"},
+            },
+            "providerLocalStorage": {"pollinations": "Pollinations-api_key"},
+        })
+        self.assertEqual({row["id"] for row in rows}, {"default", "pollinations"})
+        pollinations = next(row for row in rows if row["id"] == "pollinations")
+        self.assertEqual(pollinations["resolution"]["resolved"], None)
+        self.assertEqual(pollinations["auth"]["provider_key_slot"], "Pollinations-api_key")
+        self.assertTrue(pollinations["metadata"]["catalog_only"])
+
+    def test_core_catalog_normalizes_provider_model_mapping(self):
+        rows = _core_catalog_models({
+            "ProviderA": ["model-one", {"id": "model-two", "vision": True}],
+            "ProviderB": ["model-one"],
+        })
+        self.assertEqual(len(rows), 3)
+        self.assertEqual(rows[0]["provider"], "ProviderA")
+        self.assertEqual(rows[0]["id"], "model-one")
+        self.assertTrue(rows[1]["metadata"]["catalog_only"])
 
     def test_provider_normalization(self):
         row = _provider_record(
