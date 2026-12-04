@@ -125,6 +125,9 @@ def test_model_live(model_obj: dict[str, Any]) -> bool:
 
     try:
         passed = asyncio.run(probe())
+    except NativeProviderError as exc:
+        logger.warning("  SKIP %s: not usable in API-less mode: %s", label, exc)
+        return False
     except RuntimeError as exc:
         # The CLI is synchronous. If called from an existing event loop,
         # avoid silently creating a nested loop with undefined behavior.
