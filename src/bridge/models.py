@@ -1,396 +1,175 @@
-import asyncio, json, sys, logging, requests
-from .utils import BACKENDS
-from .native_g4f import NativeProviderError, build_provider, create_chat_completion, normalize_chunk
+"""Dynamic model/provider catalogue and live probes for native G4F."""
+from __future__ import annotations
+
+import asyncio
+import logging
+import sys
+from typing import Any
+
+from .discovery import discover
+from .native_g4f import (
+    NativeProviderError,
+    build_provider,
+    create_chat_completion,
+    normalize_completion,
+)
 
 logger = logging.getLogger("g4f-bridge.models")
 
-MODEL_MAP = {}
-CLAUDE_MODEL_MAP = {}
-EAON_OPERATIONAL_MODELS = set()
-ACTIVE_MODELS = set()
+MODEL_MAP: dict[str, dict[str, Any]] = {}
+CLAUDE_MODEL_MAP: dict[str, dict[str, Any]] = {}
+ACTIVE_MODELS: set[str] = set()
 
-def _resolve_model(requested_label):
-    if requested_label in MODEL_MAP:
-        return MODEL_MAP[requested_label]
-    if requested_label in CLAUDE_MODEL_MAP:
-        return CLAUDE_MODEL_MAP[requested_label]
-    return None
 
-def get_all_models():
-    """Build the model catalogue from the installed G4F runtime, not a gateway."""
-    from .discovery import discover
+def _resolve_model(requested_label: str):
+    return MODEL_MAP.get(requested_label) or CLAUDE_MODEL_MAP.get(requested_label)
 
+
+def get_all_models() -> list[dict[str, Any]]:
+    """Enumerate executable model/provider pairs from the installed G4F runtime.
+
+    Provider names and model IDs are never maintained in this project. G4F's
+    own runtime registry is authoritative; each provider mapping is resolved
+    independently so one unavailable provider cannot hide working alternatives.
+    """
     report = discover(remote=False, runtime=True)
-    all_models = []
-    omitted_no_mapping = 0
-    omitted_unresolvable = 0
+    models: list[dict[str, Any]] = []
+    seen: set[tuple[str, str]] = set()
+
     for entry in report.models:
         model_id = str(entry.get("id") or "").strip()
-        providers = entry.get("providers") or []
-        if not model_id:
-            continue
-        if not providers:
-            omitted_no_mapping += 1
+        if not model_id or model_id.casefold() == "auto":
             continue
 
-        # A declared mapping is not enough: verify that at least one provider
-        # class can actually be loaded by this installed G4F runtime.
-        try:
-            build_provider(list(providers))
-        except NativeProviderError as exc:
-            omitted_unresolvable += 1
-            logger.debug("Omitting native model %s; no loadable provider: %s", model_id, exc)
+        model_type = (entry.get("metadata") or {}).get("model_type", "Model")
+        if model_type not in {"Model", "VisionModel"}:
             continue
 
-        all_models.append({
-            "id": model_id,
-            "label": model_id,
-            "model": model_id,
-            "requests": 0,
-            "backend": "G4F",
-            "providers": providers,
-            "native": True,
-        })
+        for provider_name in entry.get("providers") or []:
+            provider_name = str(provider_name).strip()
+            key = (model_id.casefold(), provider_name.casefold())
+            if not provider_name or key in seen:
+                continue
+            seen.add(key)
 
-    all_models.sort(key=lambda item: item["label"].casefold())
+            try:
+                build_provider([provider_name])
+            except NativeProviderError as exc:
+                logger.debug(
+                    "Skipping %s via %s: %s", model_id, provider_name, exc
+                )
+                continue
+
+            label = f"{provider_name}:{model_id}"
+            models.append({
+                "id": model_id,
+                "label": label,
+                "model": model_id,
+                "requests": 0,
+                "backend": "G4F",
+                "providers": [provider_name],
+                "native": True,
+                "provider": provider_name,
+                "source": "installed-g4f-runtime",
+            })
+
+    models.sort(key=lambda item: (item["provider"].casefold(), item["id"].casefold()))
     logger.info(
-        "Loaded %d executable native G4F models (%d omitted: no provider mapping, %d omitted: no loadable provider)",
-        len(all_models),
-        omitted_no_mapping,
-        omitted_unresolvable,
+        "Discovered %d loadable native G4F model/provider pairs from %d runtime models",
+        len(models),
+        len(report.models),
     )
-    for source_error in report.errors:
-        logger.debug("G4F discovery issue at %s: %s", source_error.get("source"), source_error.get("error"))
-    return all_models
-def fetch_re_models():
-    if "RE" not in BACKENDS:
-        return []
-    logger.info(f"Fetching RE models from {BACKENDS['RE']['url']}/models")
-    try:
-        resp = requests.get(
-            f"{BACKENDS['RE']['url']}/models",
-            headers={"Authorization": f"Bearer {BACKENDS['RE']['key']}"},
-            timeout=30,
-        )
-        resp.raise_for_status()
-        data = resp.json().get("data", [])
-        result = []
-        for m in data:
-            model_id = m.get("id")
-            if not model_id or model_id == "auto":
-                continue
-            result.append({
-                "id": model_id,
-                "label": f"RE:{model_id}",
-                "model": model_id,
-                "requests": 0,
-                "backend": "RE",
-                "owned_by": m.get("owned_by", ""),
-            })
-        logger.info(f"  -> {len(result)} RE models")
-        return result
-    except Exception as e:
-        logger.warning(f"Failed to fetch RE models: {e}")
-        return []
+    for issue in report.errors:
+        logger.debug("G4F runtime discovery issue at %s: %s", issue.get("source"), issue.get("error"))
+    return models
 
-def fetch_omniroute_models():
-    if "OMNIROUTE" not in BACKENDS:
-        return []
-    logger.info(f"Fetching OmniRoute models from {BACKENDS['OMNIROUTE']['url']}/models")
-    try:
-        resp = requests.get(
-            f"{BACKENDS['OMNIROUTE']['url']}/models",
-            headers={"Authorization": f"Bearer {BACKENDS['OMNIROUTE']['key']}"},
-            timeout=60,
-        )
-        resp.raise_for_status()
-        data = resp.json().get("data", [])
-        result = []
-        for m in data:
-            model_id = m.get("id")
-            if not model_id or model_id == "auto":
-                continue
-            result.append({
-                "id": model_id,
-                "label": f"OMNIROUTE:{model_id}",
-                "model": model_id,
-                "requests": 0,
-                "backend": "OMNIROUTE",
-                "owned_by": m.get("owned_by", ""),
-            })
-        logger.info(f"  -> {len(result)} OmniRoute models")
-        return result
-    except Exception as e:
-        logger.warning(f"Failed to fetch OmniRoute models: {e}")
-        return []
 
-def fetch_eaon_catalog():
-    if "EAON" not in BACKENDS:
-        return []
-    logger.info("Fetching EAON model catalog")
-    try:
-        resp = requests.get(
-            f"{BACKENDS['EAON']['url']}/models/catalog",
-            headers={"Authorization": f"Bearer {BACKENDS['EAON']['key']}"}
-        )
-        resp.raise_for_status()
-        data = resp.json().get("data", [])
-        result = []
-        for m in data:
-            model_id = m.get("id")
-            tier = m.get("tier", "unknown")
-            result.append({
-                "id": model_id,
-                "label": f"EAON:{model_id}",
-                "model": model_id,
-                "requests": 0,
-                "backend": "EAON",
-                "tier": tier
-            })
-        instant_count = len([m for m in result if m["tier"] == "instant"])
-        plus_count = len([m for m in result if m["tier"] == "plus"])
-        logger.info(f"  -> {len(result)} EAON models ({instant_count} instant, {plus_count} plus)")
-        return result
-    except Exception as e:
-        logger.warning(f"Failed to fetch EAON catalog: {e}")
-        return []
+def _completion_has_output(value: Any, model_id: str) -> bool:
+    response = normalize_completion(value, model_id)
+    choices = response.get("choices") or []
+    if not choices:
+        return False
+    message = choices[0].get("message") or {}
+    content = message.get("content")
+    if isinstance(content, str) and content.strip():
+        return True
+    if isinstance(content, list) and content:
+        return True
+    return bool(message.get("tool_calls"))
 
-AGENTROUTER_STATIC_MODELS = [
-    "claude-opus-5",
-    "claude-opus-4-8",
-    "claude-opus-4-7",
-    "claude-opus-4-6",
-    "gpt-5.6-sol",
-    "gpt-5.5",
-    "glm-5.2",
-]
 
-# EAON beta-tier models guaranteed available regardless of the dynamic
-# catalog/monitor. usage_limit = how much a request counts against the
-# beta quota (0 = free). None means no limit tracking.
-EAON_STATIC_BETA_MODELS = [
-    {"id": "deepseek-v4-flash", "usage_limit": 0.0},
-    {"id": "mimo-v2.5", "usage_limit": 0.0},
-    {"id": "hy3", "usage_limit": 1.0},
-    {"id": "deepseek-v4-pro", "usage_limit": 1.1},
-    {"id": "mimo-v2.5-pro", "usage_limit": 1.1},
-    {"id": "qwen3.7-plus", "usage_limit": 1.25},
-    {"id": "minimax-m2.7", "usage_limit": 1.65},
-    {"id": "qwen3.6-plus", "usage_limit": 1.7},
-    {"id": "minimax-m3", "usage_limit": 1.7},
-    {"id": "gpt-5.6-luna", "usage_limit": 3.0},
-    {"id": "kimi-k2.7-code", "usage_limit": 4.1},
-    {"id": "kimi-k2.6", "usage_limit": 4.8},
-    {"id": "glm-5.2", "usage_limit": 18.2},
-    {"id": "qwen3.7-max", "usage_limit": 18.2},
-    {"id": "grok-4.5", "usage_limit": 142.0},
-    {"id": "qwen3.8-max", "usage_limit": 142.0},
-    {"id": "kimi-k3", "usage_limit": None},
-]
-
-def fetch_eaon_static_beta_models():
-    if "EAON" not in BACKENDS:
-        return []
-    return [
-        {
-            "id": entry["id"],
-            "label": f"EAON:{entry['id']}",
-            "model": entry["id"],
-            "requests": 0,
-            "backend": "EAON",
-            "tier": "beta",
-            "usage_limit": entry["usage_limit"],
-        }
-        for entry in EAON_STATIC_BETA_MODELS
-    ]
-
-def fetch_agentrouter_models():
-    if "AGENTROUTER" not in BACKENDS:
-        return []
-    result = [
-        {
-            "id": model_id,
-            "label": f"agentrouter:{model_id}",
-            "model": model_id,
-            "requests": 0,
-            "backend": "AGENTROUTER",
-        }
-        for model_id in AGENTROUTER_STATIC_MODELS
-    ]
-    logger.info(f"  -> {len(result)} static AGENTROUTER models")
-    return result
-
-def fetch_eaon_monitor():
-    global EAON_OPERATIONAL_MODELS
-    if "EAON" not in BACKENDS:
-        EAON_OPERATIONAL_MODELS = set()
-        return set()
-    logger.info("Checking EAON model health")
-    try:
-        resp = requests.get(
-            f"{BACKENDS['EAON']['url']}/monitor/models",
-            headers={"Authorization": f"Bearer {BACKENDS['EAON']['key']}"}
-        )
-        resp.raise_for_status()
-        data = resp.json().get("data", [])
-        operational = {m.get("id") for m in data if m.get("status") == "operational"}
-        EAON_OPERATIONAL_MODELS = operational
-        logger.info(f"  -> {len(operational)} operational EAON models")
-        unavailable = [m for m in data if m.get("status") != "operational"]
-        if unavailable:
-            for m in unavailable:
-                logger.debug(f"     {m.get('id')}: {m.get('status')}")
-        return operational
-    except Exception as e:
-        logger.warning(f"Failed to fetch EAON monitor: {e}")
-        EAON_OPERATIONAL_MODELS = set()
-        return set()
-
-def test_model_live(model_obj):
+def test_model_live(model_obj: dict[str, Any]) -> bool:
+    """Send a small real completion through one exact provider/model pair."""
     label = model_obj["label"]
     model_id = model_obj["id"]
-    backend = model_obj["backend"]
+    logger.info("Probing native G4F pair %s", label)
 
-    if backend == "EAON":
-        if model_id in EAON_OPERATIONAL_MODELS:
-            logger.info(f"  Model '{label}' is operational per EAON monitor — proceeding to stress test")
-        elif EAON_OPERATIONAL_MODELS:
-            logger.warning(f"  Model '{label}' is NOT operational per EAON monitor. Skipping.")
-            return False
-        else:
-            logger.info(f"  No monitor data for '{label}' — proceeding directly to stress test")
-
-    logger.info(f"  Testing model '{label}' via {backend} backend")
-
-    large_context = "This is a dummy context string to test large context windows. " * 1500
-
-    payload = {
-        "model": model_id,
-        "messages": [
-            {"role": "system", "content": f"You are a test agent. {large_context}"},
-            {"role": "user", "content": "Call the test_tool function right now to confirm tool support, then stop."}
-        ],
-        "tools": [{
-            "type": "function",
-            "function": {
-                "name": "test_tool",
-                "description": "A test tool to verify compatibility.",
-                "parameters": {"type": "object", "properties": {}}
-            }
-        }],
-        "stream": True
-    }
-
-    if model_obj.get("native"):
-        async def _probe_native():
-            stream = await create_chat_completion(payload, model_obj)
-            saw_content = False
-            saw_tool_call = False
-            async for item in stream:
-                chunk = normalize_chunk(item, model_id, "chatcmpl-native-probe", 0)
-                for choice in chunk.get("choices", []):
-                    delta = choice.get("delta", {})
-                    if delta.get("content"):
-                        saw_content = True
-                    if delta.get("tool_calls"):
-                        saw_tool_call = True
-                        return True
-            return saw_tool_call
-
-        try:
-            passed = asyncio.run(_probe_native())
-            if passed:
-                logger.info("    Native provider passed the tool-call probe")
-            else:
-                logger.warning("    Native provider did not complete the tool-call probe")
-            return passed
-        except Exception as exc:
-            logger.warning("    Native provider test failed: %s", exc)
-            return False
-
-    headers = {
-        "Authorization": f"Bearer {BACKENDS[backend]['key']}",
-        "Content-Type": "application/json"
-    }
+    async def probe() -> bool:
+        result = await asyncio.wait_for(
+            create_chat_completion(
+                {
+                    "model": model_id,
+                    "messages": [{
+                        "role": "user",
+                        "content": "Reply with exactly: G4F_OK",
+                    }],
+                    "stream": False,
+                    "max_tokens": 16,
+                },
+                model_obj,
+            ),
+            timeout=45,
+        )
+        return _completion_has_output(result, model_id)
 
     try:
-        resp = requests.post(f"{BACKENDS[backend]['url']}/chat/completions", json=payload, headers=headers, stream=True, timeout=25)
-        if resp.status_code == 200:
-            saw_content = False
-            saw_tool_call = False
-            for line in resp.iter_lines():
-                if not line:
-                    continue
-                decoded = line.decode('utf-8')
-                if not decoded.startswith("data: "):
-                    continue
-                data_str = decoded[6:].strip()
-                if data_str == "[DONE]":
-                    break
-                try:
-                    chunk = json.loads(data_str)
-                    delta = chunk.get("choices", [{}])[0].get("delta", {})
-                    if delta.get("content"):
-                        saw_content = True
-                    if delta.get("tool_calls"):
-                        saw_tool_call = True
-                        break
-                except (json.JSONDecodeError, IndexError, KeyError):
-                    continue
-            resp.close()
-            if saw_tool_call:
-                logger.info(f"    Tool call confirmed — model supports function calling")
-                return True
-            elif saw_content:
-                logger.warning(f"    Model streamed text but never called the tool")
-                return False
-            else:
-                logger.warning(f"    Empty stream received")
-                return False
-        else:
-            logger.warning(f"    Failed with {resp.status_code}: {resp.text[:100]}")
-            return False
-    except requests.exceptions.Timeout:
-        logger.warning(f"    Failed: Connection timed out after 25 seconds.")
+        passed = asyncio.run(probe())
+    except RuntimeError as exc:
+        # The CLI is synchronous. If called from an existing event loop,
+        # avoid silently creating a nested loop with undefined behavior.
+        logger.warning("Could not run synchronous probe for %s: %s", label, exc)
         return False
-    except Exception as e:
-        logger.warning(f"    Failed with exception: {e}")
+    except Exception as exc:
+        logger.warning("Probe failed for %s: %s: %s", label, type(exc).__name__, exc)
         return False
+
+    if passed:
+        logger.info("  PASS %s returned a non-empty completion", label)
+    else:
+        logger.warning("  FAIL %s returned no usable completion", label)
+    return passed
+
 
 def interactive_model_selection(search_terms, all_models):
     seen = set()
     matches = []
     for term in search_terms:
-        for m in all_models:
-            label = m.get("label", "").lower()
-            if term.lower() in label and label not in seen:
-                seen.add(label)
-                matches.append(m)
+        for model in all_models:
+            label = model.get("label", "")
+            if term.casefold() in label.casefold() and label.casefold() not in seen:
+                seen.add(label.casefold())
+                matches.append(model)
+
     if not matches:
-        terms = "', '".join(search_terms)
-        logger.warning(f"No models found matching '{terms}'.")
+        logger.warning("No models found matching '%s'.", "', '".join(search_terms))
         return []
 
-    terms = "', '".join(search_terms)
-    print(f"\nFound {len(matches)} matching providers for '{terms}':")
-    for i, m in enumerate(matches, 1):
-        reqs = f"{m['requests']} reqs" if m['requests'] > 0 else "Unknown usage"
-        print(f"  {i}. {m['label']} ({reqs})")
-
-    print(f"  A. All of them")
-    print(f"  Q. Quit")
+    print(f"\nFound {len(matches)} model/provider pairs matching '{', '.join(search_terms)}':")
+    for index, model in enumerate(matches, 1):
+        print(f"  {index}. {model['label']}")
+    print("  A. All of them")
+    print("  Q. Quit")
 
     while True:
-        choice = input("\nSelect providers (comma-separated numbers, A, or Q): ").strip().lower()
-        if choice == 'q':
+        choice = input("\nSelect pairs (comma-separated numbers, A, or Q): ").strip().lower()
+        if choice == "q":
             sys.exit(0)
-        elif choice == 'a':
+        if choice == "a":
             return matches
-        else:
-            try:
-                parts = [int(p.strip()) for p in choice.split(",") if p.strip()]
-                if parts and all(1 <= idx <= len(matches) for idx in parts):
-                    return [matches[idx-1] for idx in parts]
-            except ValueError:
-                pass
+        try:
+            indices = [int(part.strip()) for part in choice.split(",") if part.strip()]
+            if indices and all(1 <= index <= len(matches) for index in indices):
+                return [matches[index - 1] for index in indices]
+        except ValueError:
+            pass
         print("Invalid choice, please try again.")
