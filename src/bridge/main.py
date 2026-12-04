@@ -17,8 +17,8 @@ from .native_g4f import NativeProviderError, create_chat_completion, normalize_c
 
 from .models import (
     MODEL_MAP, CLAUDE_MODEL_MAP, ACTIVE_MODELS,
-    get_all_models, interactive_model_selection, test_model_live,
-    _resolve_model,
+    get_all_models, get_catalog_models, select_diverse_models,
+    interactive_model_selection, test_model_live, _resolve_model,
 )
 from .translate import (
     _anthropic_to_openai, _normalize_openai_messages,
@@ -455,11 +455,11 @@ def generate_opencode_config(selected_models=None, do_test=False, top_n=None, ta
     if top_n is None:
         pre_test_models = all_models
     elif top_n == -1:
-        pre_test_models = all_models[:15]
-        logger.info("Selecting the first 15 discovered native G4F model/provider pairs.")
+        pre_test_models = select_diverse_models(all_models, 15)
+        logger.info("Selecting 15 native pairs distributed across providers.")
     else:
-        pre_test_models = all_models[:top_n]
-        logger.info("Selecting the first %d discovered native G4F model/provider pairs.", top_n)
+        pre_test_models = select_diverse_models(all_models, top_n)
+        logger.info("Selecting %d native pairs distributed across providers.", len(pre_test_models))
 
     final_models = []
     if do_test:
@@ -516,13 +516,15 @@ def cli_main():
     parser.add_argument("--keys", action="store_true",
                         help="Deprecated compatibility flag; no G4F gateway key is used")
     parser.add_argument("-l", "--list", nargs='?', const=-1, default=None, type=int,
-                        help="List models available in the installed G4F runtime. Optionally limit count (e.g. -l 10)")
+                        help="List executable native Python model/provider pairs (optionally limit count)")
+    parser.add_argument("--catalog", nargs='?', const=-1, default=None, type=int,
+                        help="List the broad G4F metadata catalogue, including JS/core entries (optionally limit count)")
     parser.add_argument("-m", "--model", type=str, nargs="+",
                         help="Search for models matching terms (e.g. -m gpt deepseek)")
     parser.add_argument("-t", "--test", action="store_true",
                         help="Test selected models before adding them")
     parser.add_argument("-b", "--best", nargs='?', const=-1, default=None, type=int,
-                        help="Select the first N discovered models from the installed G4F runtime")
+                        help="Select N native pairs distributed across providers; -t live-tests them")
     parser.add_argument("-s", "--setup", action="store_true",
                         help="Deprecated: native G4F mode does not require a gateway key")
     parser.add_argument("--target", nargs="+", choices=TARGET_CHOICES, default=None,
@@ -533,7 +535,26 @@ def cli_main():
         logger.info("Native G4F mode does not require a G4F gateway API key.")
         return
 
-    logger.info("Using native G4F Python providers; no G4F gateway API or g4f.space relay is used.")
+    logger.info("Inference uses native G4F Python providers only; remote catalogue endpoints are metadata-only.")
+
+    if args.catalog is not None:
+        catalogue = get_catalog_models()
+        if not catalogue:
+            logger.error("No remote or local catalogue entries could be discovered.")
+            sys.exit(1)
+        limit = None if args.catalog == -1 else max(0, args.catalog)
+        shown = catalogue if limit is None else catalogue[:limit]
+        native_count = sum(item["native_python"] for item in catalogue)
+        print("\\nG4F catalogue: %d model/provider entries" % len(catalogue))
+        print("Native Python candidates: %d" % native_count)
+        print("Catalogue-only entries: %d\\n" % (len(catalogue) - native_count))
+        for index, item in enumerate(shown, 1):
+            status = "NATIVE" if item["native_python"] else "CATALOG"
+            print("  %5d. [%-7s] %s  (%s)" % (index, status, item["label"], item["source"]))
+        if len(shown) < len(catalogue):
+            print("\\n  ... and %d more; use --catalog to show all" % (len(catalogue) - len(shown)))
+        print()
+        sys.exit(0)
 
     if args.list is not None:
         all_models = get_all_models()
