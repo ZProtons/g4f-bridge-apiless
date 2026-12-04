@@ -8,7 +8,7 @@
 [![FastAPI](https://img.shields.io/badge/FastAPI-0.100%2B-009688?style=flat&logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com)
 [![License](https://img.shields.io/badge/License-GPL%203.0-181717?style=flat)](LICENSE)
 
-No G4F API key. No g4f.space gateway. No hardcoded provider/model catalogue.
+No G4F API key. No hosted inference relay. No hardcoded provider/model catalogue.
 
 </div>
 
@@ -18,14 +18,15 @@ No G4F API key. No g4f.space gateway. No hardcoded provider/model catalogue.
 
 `g4f-bridge-apiless` exposes locally installed G4F Python providers through a localhost API that coding tools can consume.
 
-- Discovers model IDs and provider mappings from the installed `g4f` package.
+- Imports the broad public G4F provider/model metadata catalogue and the installed Python runtime catalogue.
 - Resolves each model/provider pair independently.
 - Probes real completions and can filter the selected catalogue to working pairs.
+- Separates catalogue visibility from native execution eligibility.
 - Calls G4F's Python client directly with `api_key=None`.
 - Translates OpenAI Chat Completions, Anthropic Messages, Gemini generateContent and OpenAI Responses formats.
 - Generates configuration for OpenCode, Claude Code, Codex CLI, Cursor and Antigravity.
 
-The bridge does **not** call `g4f.space`, use a G4F hosted API key, or consume the G4F hosted API request quota. Individual upstream providers can still enforce their own rate limits, availability restrictions or authentication requirements.
+The bridge does **not** send inference requests through `g4f.space`, use a G4F hosted API key, or consume the G4F hosted completion quota. It does make read-only requests to G4F's public catalogue metadata endpoints (including the Core Providers/Models index); these requests are used only for discovery. Individual upstream providers can still enforce their own rate limits, availability restrictions or authentication requirements.
 
 ## Quick start
 
@@ -47,10 +48,16 @@ g4f-bridge-apiless --list
 # List the first 25 pairs
 g4f-bridge-apiless --list 25
 
-# Search model or provider names
+# Show the broad public G4F catalogue (including JS/core entries)
+g4f-bridge-apiless --catalog
+
+# Show only the first 100 catalogue entries
+g4f-bridge-apiless --catalog 100
+
+# Search native model or provider names
 g4f-bridge-apiless --model gemini
 
-# Select the first 20 discovered pairs
+# Select 20 native pairs distributed across providers
 g4f-bridge-apiless --best 20
 
 # Probe selected pairs before saving them
@@ -63,15 +70,19 @@ g4f-bridge-apiless --best 20 --target opencode claude-code
 g4f-bridge-apiless --best --target all
 ```
 
+`--catalog` reports both `NATIVE` candidates and `CATALOG`-only entries. A catalogue entry may be JavaScript-only, hosted, browser-only, authenticated, or otherwise unavailable to the native Python runtime; it is not a promise that the model can be called without credentials. `--list` and `--best` remain restricted to native Python candidates. `--best N` samples across providers rather than taking the first alphabetic entries.
+
 The original `g4f-bridge` command is also installed as a compatibility alias.
 
 ## Discovery and probing
 
-The documentation page is consulted as a reference:
+The bridge reads the public catalogue sources referenced by the documentation:
 
-https://g4f.dev/docs/providers-and-models.html
+- `https://g4f.dev/dist/js/providers.json` — JavaScript provider manifest and endpoint metadata.
+- G4F Core Providers/Models metadata endpoints — provider-to-model inventory.
+- `https://g4f.dev/docs/providers-and-models.html` — documentation reference.
 
-The executable catalogue comes from the installed Python runtime, not the page's JavaScript or hosted-API examples:
+These remote records are **catalogue-only**. They are not assumed to be executable by this Python bridge. The executable API-less catalogue comes from the installed Python runtime:
 
 - `g4f.Provider.ProviderLoader` enumerates provider classes.
 - `g4f.models.ModelRegistry` enumerates model definitions.
