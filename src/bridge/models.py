@@ -124,7 +124,12 @@ def get_all_models() -> list[dict[str, Any]]:
     provider_eligibility: dict[str, bool] = {}
     non_chat_markers = (
         "image", "flux", "video", "audio", "tts", "whisper",
-        "embed", "transcription", "speech",
+        "embed", "transcription", "speech", "sd-",
+    )
+    # Search and media providers are catalogue entries, not chat-completion
+    # backends. Keep them visible in --catalog but out of coding-client configs.
+    non_chat_provider_markers = (
+        "image", "audio", "search", "youtube", "video",
     )
 
     for entry in report.models:
@@ -150,6 +155,8 @@ def get_all_models() -> list[dict[str, Any]]:
         )
         for provider_name in provider_names:
             provider_name = str(provider_name).strip()
+            if any(marker in provider_name.casefold() for marker in non_chat_provider_markers):
+                continue
             key = (model_id.casefold(), provider_name.casefold())
             if not provider_name or key in seen:
                 continue
