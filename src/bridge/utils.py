@@ -43,16 +43,7 @@ def log_request_status():
     active = get_active_requests()
     logger.info(f"[CONCURRENT] {active}/{_MAX_CONCURRENT} requests in flight")
 
-STRIP_PARAMS_BY_BACKEND = {
-    "G4F": ["parallel_tool_calls"],
-    "EAON": ["parallel_tool_calls"],
-    "PA": ["parallel_tool_calls"],
-    "AGENTROUTER": ["parallel_tool_calls"],
-    "OMNIROUTE": ["parallel_tool_calls"],
-    "RE": ["parallel_tool_calls"],
-}
-
-ALL_TARGETS = ["opencode", "claude-code", "codex", "cursor", "antigravity"]
+STRIP_PARAMS_BY_BACKEND = {}  # Native G4F providers receive parameters directly.\n\nALL_TARGETS = ["opencode", "claude-code", "codex", "cursor", "antigravity"]
 TARGET_CHOICES = ALL_TARGETS + ["all"]
 
 INSTALL_COMMANDS = {
@@ -85,17 +76,9 @@ def _get_bridge_config_dir():
     return os.path.join(os.path.expanduser("~"), ".g4f-bridge")
 
 def _migrate_old_config():
-    old_dir = os.path.join(os.path.expanduser("~"), ".opencode-g4f-bridge")
-    new_dir = _get_bridge_config_dir()
-    if os.path.exists(old_dir) and not os.path.exists(new_dir):
-        try:
-            os.makedirs(new_dir, exist_ok=True)
-            old_keys = os.path.join(old_dir, "keys.json")
-            if os.path.exists(old_keys):
-                shutil.copy2(old_keys, os.path.join(new_dir, "keys.json"))
-                logger.info(f"Migrated config from {old_dir} to {new_dir}")
-        except Exception:
-            pass
+    """Retained as a no-op for compatibility with older CLI entry points."""
+    return
+
 
 def _get_opencode_config_dir():
     xdg = os.environ.get("XDG_CONFIG_HOME")
@@ -140,95 +123,6 @@ def _detect_installed_targets():
         ):
             installed.append(target)
     return installed
-
-PROVIDER_DEFAULTS = {
-    "G4F": {"url": "https://g4f.space/v1", "key": ""},
-    "EAON": {"url": "https://api.eaon.dev/v1", "key": ""},
-    "AGENTROUTER": {"url": "https://agentrouter.org/v1", "key": ""},
-    "OMNIROUTE": {"url": "http://localhost:20128/v1", "key": ""},
-    "RE": {"url": "https://re.sixfinger.live/v1", "key": ""},
-}
-
-PA_CONFIG = {"url": "https://g4f.space", "providers_path": "/pa/providers"}
-
-def load_or_prompt_keys(force_setup=False):
-    global CONFIG_PATH, BACKENDS
-    _migrate_old_config()
-    config_dir = _get_bridge_config_dir()
-    os.makedirs(config_dir, exist_ok=True)
-    CONFIG_PATH = os.path.join(config_dir, "keys.json")
-    keys = {k: "" for k in PROVIDER_DEFAULTS}
-
-    if os.path.exists(CONFIG_PATH):
-        try:
-            with open(CONFIG_PATH, "r") as f:
-                saved = json.load(f)
-                keys.update(saved)
-        except Exception:
-            pass
-
-    keys = {k: v for k, v in keys.items() if k in PROVIDER_DEFAULTS}
-
-    if os.path.exists(CONFIG_PATH):
-        try:
-            with open(CONFIG_PATH, "r") as f:
-                existing = json.load(f)
-            stale = {k for k in existing if k not in PROVIDER_DEFAULTS}
-            if stale:
-                with open(CONFIG_PATH, "w") as f:
-                    json.dump(keys, f, indent=4)
-                logger.info(f"Cleaned up stale keys: {', '.join(stale)}")
-        except Exception:
-            pass
-
-    if force_setup:
-        print("G4F Bridge - API Key Management\n")
-        try:
-            for provider, defaults in PROVIDER_DEFAULTS.items():
-                current = keys.get(provider, "")
-                display_url = defaults["url"]
-                print(f"  [{provider}] URL: {display_url}")
-                print(f"  [{provider}] Key: {'[SET]' if current else '[NOT SET]'}{' (' + current[:8] + '...)' if current else ''}")
-                val = input(f"  Enter new key for {provider} (or ENTER to keep): ").strip()
-                if val:
-                    keys[provider] = val
-                    changed = True
-                else:
-                    changed = False
-                default_url = PROVIDER_DEFAULTS[provider]["url"]
-                url = input(f"  Enter URL for {provider} (or ENTER for default '{default_url}'): ").strip()
-                if url:
-                    PROVIDER_DEFAULTS[provider]["url"] = url
-                    changed = True
-                if changed:
-                    with open(CONFIG_PATH, "w") as f:
-                        json.dump(keys, f, indent=4)
-                    logger.info(f"  -> {provider} keys saved")
-                print()
-        except (EOFError, KeyboardInterrupt):
-            print()
-            sys.exit(0)
-    elif not any(keys.values()):
-        logger.error("No API keys found. Run: g4f-bridge --keys")
-        sys.exit(1)
-
-    for provider, defaults in PROVIDER_DEFAULTS.items():
-        key = keys.get(provider, "")
-        url = PROVIDER_DEFAULTS[provider]["url"]
-        if key:
-            BACKENDS[provider] = {"url": url, "key": key}
-            logger.info(f"Backend '{provider}' configured: {url}")
-    if "G4F" in BACKENDS:
-        BACKENDS["PA"] = {"url": PA_CONFIG["url"], "key": BACKENDS["G4F"]["key"]}
-        logger.info(f"Backend 'PA' configured using G4F key: {PA_CONFIG['url']}")
-
-    if not BACKENDS:
-        logger.error("No API keys provided. The bridge cannot operate without at least one provider.")
-        sys.exit(1)
-
-def manage_keys():
-    setup_logging(logging.WARNING)
-    load_or_prompt_keys(force_setup=True)
 
 def _check_port_in_use(port):
     try:
