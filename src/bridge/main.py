@@ -107,7 +107,7 @@ async def list_models(request: Request):
             "owned_by": m.get("backend", "bridge"),
             "type": "model",
             "created_at": now_iso,
-            "capabilities": {"image_input": {"supported": False}},
+            "capabilities": {"image_input": {"supported": bool(m.get("vision", False))}},
         })
         claude_name = f"claude-{display}"
         if claude_name not in seen_claude_names and claude_name != label:
@@ -299,12 +299,12 @@ async def gemini_generate_content(request: Request, model_path: str, stream=Fals
                             chunk = normalize_chunk(item, model_label, completion_id, created)
                             gemini_chunk = _openai_chunk_to_gemini_chunk(chunk, completion_id)
                             if gemini_chunk:
-                                yield f"data: {json.dumps(gemini_chunk)}\\n\\n".encode("utf-8")
-                        yield b"data: [DONE]\\n\\n"
+                                yield f"data: {json.dumps(gemini_chunk)}\n\n".encode("utf-8")
+                        yield b"data: [DONE]\n\n"
                     except Exception as exc:
                         logger.exception("Native G4F Gemini stream failed")
                         error = {"error": {"code": 502, "message": str(exc), "status": "UPSTREAM_ERROR"}}
-                        yield f"data: {json.dumps(error)}\\n\\n".encode("utf-8")
+                        yield f"data: {json.dumps(error)}\n\n".encode("utf-8")
 
                 return StreamingResponse(native_gemini_stream(), media_type="text/event-stream")
 
