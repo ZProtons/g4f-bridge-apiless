@@ -32,7 +32,7 @@ class NativeModelCatalogTests(unittest.TestCase):
              patch("src.bridge.models.build_provider") as build_provider:
             models = get_all_models()
 
-        discover.assert_called_once_with(remote=True, runtime=True)
+        discover.assert_called_once_with(remote=False, runtime=True)
         self.assertEqual(
             [item["label"] for item in models],
             ["Fallback:model-a", "Preferred:model-a"],
