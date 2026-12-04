@@ -12,16 +12,19 @@ class NativeModelCatalogTests(unittest.TestCase):
             models=[
                 {
                     "id": "model-a",
+                    "source": "installed-g4f-runtime",
                     "providers": ["Preferred", "Fallback"],
                     "metadata": {"model_type": "Model"},
                 },
                 {
                     "id": "image-model",
+                    "source": "installed-g4f-runtime",
                     "providers": ["ImageProvider"],
                     "metadata": {"model_type": "ImageModel"},
                 },
                 {
                     "id": "model-without-provider",
+                    "source": "installed-g4f-runtime",
                     "providers": [],
                     "metadata": {"model_type": "Model"},
                 },
