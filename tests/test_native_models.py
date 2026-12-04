@@ -7,44 +7,61 @@ from src.bridge.native_g4f import NativeProviderError
 
 
 class NativeModelCatalogTests(unittest.TestCase):
-    def test_catalog_keeps_models_with_loadable_provider_classes(self):
+    def test_catalog_emits_one_entry_per_loadable_provider_pair(self):
         report = SimpleNamespace(
             models=[
-                {"id": "model-a", "providers": ["Preferred", "Fallback"]},
-                {"id": "model-b", "providers": []},
+                {
+                    "id": "model-a",
+                    "providers": ["Preferred", "Fallback"],
+                    "metadata": {"model_type": "Model"},
+                },
+                {
+                    "id": "image-model",
+                    "providers": ["ImageProvider"],
+                    "metadata": {"model_type": "ImageModel"},
+                },
+                {
+                    "id": "model-without-provider",
+                    "providers": [],
+                    "metadata": {"model_type": "Model"},
+                },
             ],
             errors=[],
         )
-        with patch("src.bridge.discovery.discover", return_value=report) as discover, \
+        with patch("src.bridge.models.discover", return_value=report) as discover, \
              patch("src.bridge.models.build_provider") as build_provider:
             models = get_all_models()
 
-        discover.assert_called_once_with(remote=False, runtime=True)
-        build_provider.assert_called_once_with(["Preferred", "Fallback"])
-        self.assertEqual(len(models), 1)
-        self.assertEqual(models[0]["id"], "model-a")
-        self.assertEqual(models[0]["providers"], ["Preferred", "Fallback"])
-        self.assertTrue(models[0]["native"])
-        self.assertEqual(models[0]["backend"], "G4F")
+        discover.assert_called_once_with(remote=True, runtime=True)
+        self.assertEqual(
+            [item["label"] for item in models],
+            ["Fallback:model-a", "Preferred:model-a"],
+        )
+        self.assertEqual(build_provider.call_count, 2)
+        self.assertTrue(all(item["native"] for item in models))
+        self.assertTrue(all(item["backend"] == "G4F" for item in models))
+        self.assertEqual([item["providers"] for item in models], [["Fallback"], ["Preferred"]])
 
-    def test_catalog_omits_models_when_no_provider_can_be_loaded(self):
+    def test_catalog_omits_unresolvable_provider_without_hiding_working_pair(self):
         report = SimpleNamespace(
-            models=[
-                {"id": "deepseek-v3", "providers": ["Together"]},
-                {"id": "working-model", "providers": ["AvailableProvider"]},
-            ],
+            models=[{
+                "id": "sample-model",
+                "providers": ["UnavailableProvider", "AvailableProvider"],
+                "metadata": {"model_type": "Model"},
+            }],
             errors=[],
         )
 
         def resolve(providers):
-            if providers == ["Together"]:
-                raise NativeProviderError("Provider not found: Together")
+            if providers == ["UnavailableProvider"]:
+                raise NativeProviderError("Provider not found: UnavailableProvider")
+            return object()
 
-        with patch("src.bridge.discovery.discover", return_value=report), \
+        with patch("src.bridge.models.discover", return_value=report), \
              patch("src.bridge.models.build_provider", side_effect=resolve):
             models = get_all_models()
 
-        self.assertEqual([model["id"] for model in models], ["working-model"])
+        self.assertEqual([model["label"] for model in models], ["AvailableProvider:sample-model"])
 
 
 if __name__ == "__main__":
