@@ -19,6 +19,117 @@ logger = logging.getLogger("g4f-bridge.discovery")
 
 DOCS_PAGE = "https://g4f.dev/docs/providers-and-models.html"
 
+# These endpoints are consumed for metadata only. The bridge never sends
+# inference traffic to g4f.space or uses its hosted relay/API-key service.
+JS_PROVIDER_CATALOG = "https://g4f.dev/dist/js/providers.json"
+CORE_CATALOG_BASE = "https://g4f.space/backend-api/v2"
+
+
+def _js_provider_records(payload: Any) -> list[dict[str, Any]]:
+    """Normalize the public JS provider manifest without treating it as executable."""
+    if not isinstance(payload, dict):
+        return []
+    providers = payload.get("providers")
+    if not isinstance(providers, dict):
+        return []
+    key_store = payload.get("providerLocalStorage")
+    key_store = key_store if isinstance(key_store, dict) else {}
+    output = []
+    for provider_id, config in providers.items():
+        if not isinstance(config, dict):
+            config = {}
+        output.append({
+            "id": str(provider_id),
+            "name": str(config.get("label") or provider_id),
+            "source": "g4f-js-provider-catalog",
+            "sources": ["g4f-js-provider-catalog"],
+            "base_url": config.get("baseUrl"),
+            "backup_url": config.get("backupUrl"),
+            "models": [],
+            "auth": {
+                "provider_key_slot": key_store.get(provider_id),
+                "requirement": "provider-specific-key-or-session-may-be-required"
+                    if provider_id in key_store else "unknown",
+            },
+            "resolution": {"resolved": None, "instantiable": None},
+            "metadata": {
+                "provider_class": config.get("provider"),
+                "worker_url": config.get("workerUrl"),
+                "tags": config.get("tags"),
+                "catalog_only": True,
+                "execution_note": "Manifest metadata only; not a native Python provider.",
+            },
+        })
+    return output
+
+
+def _core_catalog_models(payload: Any, source: str = "g4f-core-catalog") -> list[dict[str, Any]]:
+    """Normalize G4F's provider -> model-list catalogue response."""
+    output: list[dict[str, Any]] = []
+    if not isinstance(payload, dict):
+        return _model_records(payload, source)
+    for provider_name, models in payload.items():
+        if not isinstance(models, (list, tuple)):
+            continue
+        for model in models:
+            if isinstance(model, dict):
+                model_id = _first(model, "id", "name", "model", "slug")
+                if not model_id:
+                    continue
+                metadata = dict(model)
+                display_name = _first(model, "label", "title", "name") or model_id
+            elif isinstance(model, (str, int, float)):
+                model_id = str(model).strip()
+                if not model_id:
+                    continue
+                metadata = {}
+                display_name = model_id
+            else:
+                continue
+            output.append({
+                "id": str(model_id),
+                "name": str(display_name),
+                "provider": str(provider_name),
+                "providers": [str(provider_name)],
+                "provider_mapping_status": "catalogued",
+                "source": source,
+                "metadata": {**metadata, "catalog_only": True},
+            })
+    return output
+
+
+def _ingest_public_catalog(report: DiscoveryReport, timeout: float) -> None:
+    """Import G4F's public provider/model metadata; never use it for inference."""
+    manifest = _fetch_source(report, JS_PROVIDER_CATALOG, timeout)
+    if manifest is not None:
+        report.providers.extend(_js_provider_records(manifest))
+        report.sources.append({
+            "url": JS_PROVIDER_CATALOG,
+            "status": "ok",
+            "kind": "javascript-provider-manifest",
+            "provider_count": len(_js_provider_records(manifest)),
+            "note": "Metadata only; JavaScript providers are not executed by this Python bridge.",
+        })
+
+    # The docs page itself obtains its Core Providers and Models tables from
+    # these read-only metadata endpoints. This is discovery traffic, not a
+    # completion route; inference remains bound to the installed Python runtime.
+    for resource in ("providers", "models"):
+        url = f"{CORE_CATALOG_BASE}/{resource}"
+        payload = _fetch_source(report, url, timeout)
+        if payload is None:
+            continue
+        if resource == "providers":
+            rows = _records(payload)
+            report.providers.extend(
+                row for row in (_provider_record(item, "g4f-core-catalog") for item in rows)
+                if row is not None
+            )
+        else:
+            report.models.extend(_core_catalog_models(payload))
+
+
+
 
 class _DocsIndexParser(HTMLParser):
     """Extract documentation metadata without treating JS/API entries as runtime providers."""
@@ -167,12 +278,12 @@ def _fetch_source(report: DiscoveryReport, url: str, timeout: float) -> Any | No
 
 
 def discover_remote(report: DiscoveryReport, timeout: float = 12.0) -> None:
-    """Read public docs as a reference, never consume hosted G4F API catalogues.
+    """Read G4F's broad metadata catalogues without enabling hosted inference.
 
-    The docs describe both native Python providers and hosted/JavaScript
-    integrations. Only the installed Python runtime is authoritative for
-    executable API-less provider/model pairs.
+    Remote entries are catalogued for visibility only. Executable API-less
+    pairs are still resolved independently from the installed Python runtime.
     """
+    _ingest_public_catalog(report, timeout)
     request = urllib.request.Request(
         DOCS_PAGE,
         headers={"User-Agent": "g4f-bridge-apiless/0.2 (documentation reference)"},
