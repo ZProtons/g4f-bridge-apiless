@@ -121,6 +121,7 @@ def get_all_models() -> list[dict[str, Any]]:
     }
     models: list[dict[str, Any]] = []
     seen: set[tuple[str, str]] = set()
+    provider_eligibility: dict[str, bool] = {}
     non_chat_markers = (
         "image", "flux", "video", "audio", "tts", "whisper",
         "embed", "transcription", "speech",
@@ -161,14 +162,16 @@ def get_all_models() -> list[dict[str, Any]]:
             if not runtime_provider:
                 continue
 
-            seen.add(key)
-            try:
-                build_provider([provider_name])
-            except NativeProviderError as exc:
-                logger.debug(
-                    "Skipping %s via %s: %s", model_id, provider_name, exc
-                )
+            if provider_name.casefold() not in provider_eligibility:
+                try:
+                    build_provider([provider_name])
+                    provider_eligibility[provider_name.casefold()] = True
+                except NativeProviderError as exc:
+                    provider_eligibility[provider_name.casefold()] = False
+                    logger.debug("Skipping provider %s: %s", provider_name, exc)
+            if not provider_eligibility[provider_name.casefold()]:
                 continue
+            seen.add(key)
 
             label = f"{provider_name}:{model_id}"
             models.append({
