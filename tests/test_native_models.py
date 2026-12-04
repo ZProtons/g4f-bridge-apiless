@@ -53,6 +53,7 @@ class NativeModelCatalogTests(unittest.TestCase):
         report = SimpleNamespace(
             models=[{
                 "id": "sample-model",
+                "source": "installed-g4f-runtime",
                 "providers": ["UnavailableProvider", "AvailableProvider"],
                 "metadata": {"model_type": "Model"},
             }],
