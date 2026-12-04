@@ -273,22 +273,13 @@ async def gemini_generate_content(request: Request, model_path: str, stream=Fals
 
     model_obj = _resolve_model(model_label)
     if model_obj is None:
-        logger.info(f"[{_req_id(request)}] [Gemini] Model '{model_label}' not found. Attempting fallback routing...")
-        fallback_obj = None
-        lower_label = model_label.lower()
-        if not MODEL_MAP:
-            return JSONResponse(status_code=500, content={"error": {"code": 500, "message": "No models available", "status": "INTERNAL"}})
-        for k, v in MODEL_MAP.items():
-            k_lower = k.lower()
-            if ("claude" in lower_label and "claude" in k_lower) or \
-               ("gemini" in lower_label and "gemini" in k_lower) or \
-               ("gpt" in lower_label and "gpt" in k_lower):
-                fallback_obj = v
-                break
-        if not fallback_obj:
-            fallback_obj = next(iter(MODEL_MAP.values()))
-        logger.info(f"  -> Routed '{model_label}' to fallback: '{fallback_obj['id']}'")
-        model_obj = fallback_obj
+        return JSONResponse(status_code=404, content={
+            "error": {
+                "code": 404,
+                "message": f"Model '{model_label}' is not present in the discovered native G4F catalogue.",
+                "status": "NOT_FOUND",
+            }
+        })
 
     backend = model_obj["backend"]
     actual_model_id = model_obj["id"]
